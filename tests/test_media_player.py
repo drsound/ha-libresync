@@ -547,3 +547,28 @@ async def test_a_saved_mute_waits_for_the_hubs_first_volume_report(
     push(mock_client, FULL_STATE.evolve(volume=reported))
     await hass.async_block_till_done()
     assert _muted_shown(hass) is muted
+
+
+async def test_unmute_waits_until_a_restored_mute_is_decided(hass, config_entry, mock_client):
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    mock_client.state = FULL_STATE.evolve(volume=None)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    with pytest.raises(ServiceValidationError) as err:
+        await _mute(hass, False)
+    assert err.value.translation_key == "volume_unknown"
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, FULL_STATE.evolve(volume=0))
+    await hass.async_block_till_done()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(28)
