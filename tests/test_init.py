@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from aiolibresync import NotConnectedError
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -234,6 +234,20 @@ async def test_a_setup_cancelled_mid_query_disconnects(hass, config_entry, mock_
         with pytest.raises(asyncio.CancelledError):
             await setup
     mock_client.async_disconnect.assert_awaited_once()
+
+
+async def test_the_connections_closing_as_home_assistant_stops_are_not_logged(
+    hass, config_entry, mock_client, caplog
+):
+    await _setup(hass, config_entry, mock_client)
+    caplog.set_level(logging.INFO, logger="custom_components.libresync")
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    caplog.clear()
+
+    push(mock_client, FULL_STATE.evolve(available=False))
+    await hass.async_block_till_done()
+    assert not [r for r in caplog.records if r.name == "custom_components.libresync"]
 
 
 async def test_the_audio_sensor_of_older_versions_is_removed(hass, config_entry, mock_client):

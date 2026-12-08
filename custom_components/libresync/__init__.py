@@ -21,8 +21,8 @@ from aiolibresync import (
     async_query_lssdp,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -113,8 +113,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     update_device = _device_updater(hass, device.id)
     entry.async_on_unload(client.subscribe(update_device))
     update_device(client.state)
-    log_availability = _availability_logger(entry.data[CONF_HOST], client.state.available)
-    entry.async_on_unload(client.subscribe(log_availability))
+    unsubscribe_logger = client.subscribe(
+        _availability_logger(entry.data[CONF_HOST], client.state.available)
+    )
+    entry.async_on_unload(unsubscribe_logger)
+
+    @callback
+    def stop_logging(_event: Event) -> None:
+        """Stop logging: the connections close as Home Assistant stops."""
+        unsubscribe_logger()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_logging))
 
     # The audio binary sensor of 0.2.x is gone: drop its registry entry, which
     # would otherwise stay behind as an orphan.
