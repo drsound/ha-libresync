@@ -20,10 +20,11 @@ from aiolibresync import (
     async_query_lssdp,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import CONNECT_TIMEOUT, DOMAIN, MANUFACTURER, PLATFORMS, UNSUPPORTED_MODULES
 
@@ -113,6 +114,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     log_availability = _availability_logger(entry.data[CONF_HOST], client.state.available)
     entry.async_on_unload(client.subscribe(log_availability))
 
+    # The audio binary sensor of 0.2.x is gone: drop its registry entry, which
+    # would otherwise stay behind as an orphan.
+    registry = er.async_get(hass)
+    if audio := registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{entry.unique_id}_audio"
+    ):
+        registry.async_remove(audio)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

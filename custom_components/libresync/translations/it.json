@@ -75,11 +75,6 @@
           "editor": "In modifica nell'app"
         }
       }
-    },
-    "binary_sensor": {
-      "audio": {
-        "name": "Audio"
-      }
     }
   },
   "exceptions": {

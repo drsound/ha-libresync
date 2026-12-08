@@ -13,7 +13,6 @@ Everything happens on your LAN, over the two TCP ports the hardware already spea
 | `switch` Room correction | on/off, once you have run the calibration in the vendor's app |
 | `switch` Manual EQ | on/off, independent of room correction |
 | `select` EQ preset | choose among the three presets you built in the app. While the app's EQ editor has a curve open, it reads *Being edited in the app*, and that option goes away as soon as a preset is chosen again |
-| `binary_sensor` Audio | whether sound is actually coming out of the speakers |
 | Diagnostics | a redacted dump for bug reports |
 
 If the hub gets a new IP address and discovery does not catch it, change it with **Settings → Devices & Services → LibreSync → ⋮ → Reconfigure**, without removing the hub. When the hub drops off the network and when it comes back, one line is logged at info level.

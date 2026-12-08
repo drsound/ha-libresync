@@ -10,6 +10,7 @@ from aiolibresync import NotConnectedError
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.libresync.const import CONNECT_TIMEOUT, DOMAIN
@@ -233,3 +234,14 @@ async def test_a_setup_cancelled_mid_query_disconnects(hass, config_entry, mock_
         with pytest.raises(asyncio.CancelledError):
             await setup
     mock_client.async_disconnect.assert_awaited_once()
+
+
+async def test_the_audio_sensor_of_older_versions_is_removed(hass, config_entry, mock_client):
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create("binary_sensor", DOMAIN, f"{UDN}_audio", config_entry=config_entry)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert registry.async_get_entity_id("binary_sensor", DOMAIN, f"{UDN}_audio") is None
