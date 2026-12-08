@@ -238,13 +238,18 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         cancelled the simulation and there is nothing left to restore.
         """
         if mute:
-            if self._muted_volume is None:
-                self._muted_volume = self.snapshot.volume
+            volume = self.snapshot.volume
             await self._client.async_set_volume(0)
+            # Recorded only once the hub confirmed: a failed command changes
+            # nothing. Written here, because a hub already at zero pushes nothing.
+            if self._muted_volume is None:
+                self._muted_volume = volume
+            self.async_write_ha_state()
             return
-        restore, self._muted_volume = self._muted_volume, None
-        if restore is not None:
+        if (restore := self._muted_volume) is not None:
             await self._client.async_set_volume(restore)
+            self._muted_volume = None
+            self.async_write_ha_state()
         elif self.snapshot.muted:
             # The hub is muted and we did not do it. Nothing this integration
             # can send clears that flag, so say so rather than fail in silence.

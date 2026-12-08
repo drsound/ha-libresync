@@ -221,6 +221,74 @@ async def test_an_external_volume_change_cancels_the_simulation(hass, config_ent
     mock_client.async_set_volume.assert_not_awaited()
 
 
+async def _mute(hass, muted):
+    await hass.services.async_call(
+        "media_player",
+        "volume_mute",
+        {"entity_id": ENTITY, "is_volume_muted": muted},
+        blocking=True,
+    )
+
+
+def _muted_shown(hass):
+    return hass.states.get(ENTITY).attributes["is_volume_muted"]
+
+
+async def test_muting_a_hub_already_at_zero_still_shows(hass, config_entry, mock_client):
+    """The hub pushes nothing for a volume it already has, so nothing else writes."""
+    await setup(hass, config_entry, mock_client)
+    push(mock_client, FULL_STATE.evolve(volume=0))
+    await hass.async_block_till_done()
+    for muted in (True, False):
+        await _mute(hass, muted)
+        assert _muted_shown(hass) is muted
+
+
+async def test_a_push_before_the_hub_reports_zero_keeps_the_mute(hass, config_entry, mock_client):
+    """Anything the hub pushes while the set is in flight still carries the old level."""
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, FULL_STATE.evolve(room_correction=not FULL_STATE.room_correction))
+        push(mock_client, FULL_STATE.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    assert _muted_shown(hass) is True
+
+    mock_client.async_set_volume.reset_mock()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(28)
+
+
+async def test_a_failed_mute_or_unmute_changes_nothing(hass, config_entry, mock_client):
+    from aiolibresync import NotConnectedError
+    from homeassistant.exceptions import HomeAssistantError
+
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = NotConnectedError("down")
+    with pytest.raises(HomeAssistantError):
+        await _mute(hass, True)
+    assert _muted_shown(hass) is False
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    mock_client.async_set_volume.side_effect = NotConnectedError("down")
+    with pytest.raises(HomeAssistantError):
+        await _mute(hass, False)
+    assert _muted_shown(hass) is True
+
+    mock_client.async_set_volume.side_effect = set_volume
+    mock_client.async_set_volume.reset_mock()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(28)
+    assert _muted_shown(hass) is False
+
+
 async def test_the_metadata_reaches_the_card(hass, config_entry, mock_client):
     from aiolibresync import NowPlaying
 
