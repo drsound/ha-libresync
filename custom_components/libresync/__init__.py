@@ -11,6 +11,7 @@ safety net rather than the mechanism.
 import asyncio
 import logging
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from aiolibresync import (
     DeviceState,
@@ -99,7 +100,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     # entities register. The hub's serial is a production code of the Libre
     # module, not the serial printed on the product, so the card does not carry
     # it; versions up to 0.2.1 put it there, and this clears it.
-    assert entry.unique_id is not None  # the config flow refuses an entry without one
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None  # the config flow refuses an entry without one
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.unique_id)},

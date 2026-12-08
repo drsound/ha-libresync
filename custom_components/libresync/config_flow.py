@@ -13,6 +13,7 @@ import voluptuous as vol
 from aiolibresync import DiscoveredDevice, async_probe, async_probe_control, async_query_lssdp
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_HOST
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.selector import TextSelector
 from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_FRIENDLY_NAME,
@@ -39,13 +40,10 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
-            device, error, module = await _async_identify(host)
-            if module is not None:
-                return self._abort_unsupported(module)
-            if error is not None:
-                errors["base"] = error
+            device = await _async_identify(host)
+            if isinstance(device, str):
+                errors["base"] = device
             else:
-                assert device is not None and device.udn
                 await self.async_set_unique_id(device.udn, raise_on_progress=False)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: host})
                 return self.async_create_entry(
@@ -67,13 +65,10 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
-            device, error, module = await _async_identify(host)
-            if module is not None:
-                return self._abort_unsupported(module)
-            if error is not None:
-                errors["base"] = error
+            device = await _async_identify(host)
+            if isinstance(device, str):
+                errors["base"] = device
             else:
-                assert device is not None and device.udn
                 await self.async_set_unique_id(device.udn, raise_on_progress=False)
                 self._abort_if_unique_id_mismatch()
                 return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
@@ -139,20 +134,17 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
-async def _async_identify(
-    host: str,
-) -> tuple[DiscoveredDevice | None, str | None, str | None]:
-    """Probe a hub by address: the hub, the error to show, and an unsupported module.
+async def _async_identify(host: str) -> DiscoveredDevice | str:
+    """Probe a hub by address, returning it or the error to show.
 
-    LSSDP is asked alongside the probe, so a wrong address waits no longer. A
-    hub that is reachable and controllable but whose UPnP service does not
-    answer has nothing to identify it, and `no_identity` says how to bring the
-    service back.
+    A hub built on a module this version cannot drive aborts the flow. LSSDP is
+    asked alongside the probe, so a wrong address waits no longer.
     """
     device, info = await asyncio.gather(async_probe(host), async_query_lssdp(host))
-    module = unsupported_module(info)
+    if (module := unsupported_module(info)) is not None:
+        raise AbortFlow("unsupported_hub", description_placeholders={"module": module})
     if device is None:
-        return None, "cannot_connect", module
+        return "cannot_connect"
     if not device.udn:
-        return device, "no_identity", module
-    return device, None, module
+        return "no_identity"
+    return device

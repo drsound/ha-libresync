@@ -1,9 +1,8 @@
 """The hub as a media player. No `off` and no `on` — see `switch.py` for power."""
 
-import logging
 from dataclasses import replace
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiolibresync import DeviceState, LibreSyncClient, NowPlaying, PlayState
 from homeassistant.components.media_player import (
@@ -27,8 +26,6 @@ from homeassistant.util import dt as dt_util
 from . import LibreSyncConfigEntry
 from .const import DOMAIN
 from .entity import LibreSyncEntity, handle_errors
-
-_LOGGER = logging.getLogger(__name__)
 
 #: One action at a time: the default volume step reads the current level, and
 #: two in flight at once would read the same one.
@@ -78,7 +75,8 @@ async def async_setup_entry(
     entry: LibreSyncConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    assert entry.unique_id is not None  # the config flow refuses an entry without one
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None  # the config flow refuses an entry without one
     async_add_entities([LibreSyncMediaPlayer(entry.runtime_data, entry.unique_id, entry.title)])
 
 
@@ -251,12 +249,9 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
             self._muted_volume = None
             self.async_write_ha_state()
         elif self.snapshot.muted:
-            # The hub is muted and we did not do it. Nothing this integration
-            # can send clears that flag, so say so rather than fail in silence.
-            _LOGGER.warning(
-                "%s is muted by the device itself and cannot be unmuted from "
-                "Home Assistant; use the remote or the vendor's app",
-                self.entity_id,
+            # Muted by the remote or the vendor's app: no command clears it.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="muted_by_device"
             )
 
     @handle_errors

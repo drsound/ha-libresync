@@ -356,3 +356,27 @@ async def test_a_new_address_that_is_an_ls10_hub_is_turned_away(hass, config_ent
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "unsupported_hub"
     assert config_entry.data[CONF_HOST] == HOST
+
+
+async def test_a_new_address_of_a_hub_being_discovered_is_refused_as_another_hub(
+    hass, config_entry
+):
+    """A discovery in progress for that hub must not hide the real reason."""
+    other = "uuid:00000000-0000-0000-0000-000000000000"
+    config_entry.add_to_hass(hass)
+    with _probe(replace(FOUND, host=NEW_HOST, udn=other)):
+        await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "ssdp"},
+            data=replace(
+                SSDP_INFO,
+                ssdp_location=f"http://{NEW_HOST}:38400/description.xml",
+                upnp={**SSDP_INFO.upnp, "UDN": other},
+            ),
+        )
+        result = await config_entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: NEW_HOST}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"

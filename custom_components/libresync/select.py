@@ -11,6 +11,8 @@ is the current one, so the select tells the truth without offering editing it
 cannot do.
 """
 
+from typing import TYPE_CHECKING
+
 from aiolibresync import DeviceState, LibreSyncClient
 from homeassistant.components.select import SelectEntity
 from homeassistant.const import EntityCategory
@@ -32,7 +34,8 @@ async def async_setup_entry(
     entry: LibreSyncConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    assert entry.unique_id is not None
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
     async_add_entities([LibreSyncEqPreset(entry.runtime_data, entry.unique_id, entry.title)])
 
 

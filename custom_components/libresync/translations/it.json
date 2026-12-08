@@ -84,6 +84,9 @@
     "invalid_source": {
       "message": "L'hub non ha una sorgente chiamata {source}."
     },
+    "muted_by_device": {
+      "message": "L'hub è silenziato dal telecomando o dall'app del produttore, e da Home Assistant non si può togliere il silenzio."
+    },
     "not_confirmed": {
       "message": "L'hub non ha confermato il comando in tempo, quindi potrebbe non essere stato eseguito."
     },

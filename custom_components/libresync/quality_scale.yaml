@@ -68,8 +68,7 @@ rules:
   entity-disabled-by-default:
     status: exempt
     comment: |
-      No entity is noisy or rarely useful. The audio sensor changes only when
-      playback starts or stops.
+      Every entity is a primary control of the hub, none is noisy.
   entity-translations: done
   exception-translations: done
   icon-translations: done

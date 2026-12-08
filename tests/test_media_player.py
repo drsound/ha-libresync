@@ -194,6 +194,18 @@ async def test_the_devices_own_mute_flag_also_reads_as_muted(hass, config_entry,
     assert hass.states.get(ENTITY).attributes["is_volume_muted"] is True
 
 
+async def test_unmuting_a_hub_muted_by_its_remote_says_why_it_cannot(
+    hass, config_entry, mock_client
+):
+    await setup(hass, config_entry, mock_client)
+    push(mock_client, FULL_STATE.evolve(muted=True))
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await _mute(hass, False)
+    assert err.value.translation_key == "muted_by_device"
+    mock_client.async_set_volume.assert_not_awaited()
+
+
 async def test_an_external_volume_change_cancels_the_simulation(hass, config_entry, mock_client):
     """Someone reaches for the remote while Home Assistant thinks it is muting.
 

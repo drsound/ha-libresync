@@ -27,10 +27,8 @@ async def async_get_config_entry_diagnostics(
         "entry": {
             "title": entry.title,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
-            # The UDN is not redacted, deliberately. It is a runtime-generated
-            # UUID rather than a serial number, it identifies which unit a
-            # report is about, and without it two hubs in one report cannot be
-            # told apart. The module's factory code is redacted by the library.
+            # The UDN stays: it is the entry's identity, and its node part is
+            # random, not the hub's MAC. The library redacts its own part.
             "unique_id": entry.unique_id,
         },
         "client": entry.runtime_data.diagnostics(),

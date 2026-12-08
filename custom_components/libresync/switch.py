@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiolibresync import DeviceState, LibreSyncClient
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
@@ -57,7 +57,8 @@ async def async_setup_entry(
     entry: LibreSyncConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    assert entry.unique_id is not None
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
     async_add_entities(
         LibreSyncSwitch(entry.runtime_data, entry.unique_id, entry.title, description)
         for description in SWITCHES
