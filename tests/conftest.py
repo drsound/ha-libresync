@@ -8,6 +8,7 @@ from aiolibresync import (
     DeviceState,
     DiscoveredDevice,
     LibreSyncClient,
+    LssdpInfo,
     PlayState,
     Source,
 )
@@ -15,7 +16,6 @@ from homeassistant.const import CONF_HOST
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.libresync.const import DOMAIN
-from custom_components.libresync.lssdp import LssdpInfo
 
 #: Fabricated, and shaped like the real thing: a v1 UUID, because that is what
 #: `LibreDmr` mints and what the config flow keys entries on. Not a real hub's —

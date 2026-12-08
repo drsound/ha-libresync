@@ -6,6 +6,7 @@ from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from aiolibresync import LssdpInfo
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.data_entry_flow import FlowResultType
@@ -13,7 +14,6 @@ from homeassistant.helpers.service_info.ssdp import SsdpServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.libresync.const import DOMAIN
-from custom_components.libresync.lssdp import LssdpInfo
 
 from .conftest import FOUND, FOUND_WITHOUT_UDN, HOST, UDN
 
