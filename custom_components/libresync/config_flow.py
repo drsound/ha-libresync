@@ -74,7 +74,7 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = error
             else:
                 assert device is not None and device.udn
-                await self.async_set_unique_id(device.udn)
+                await self.async_set_unique_id(device.udn, raise_on_progress=False)
                 self._abort_if_unique_id_mismatch()
                 return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
         return self.async_show_form(
