@@ -95,6 +95,9 @@
     },
     "unsupported_hub": {
       "message": "L'hub all'indirizzo {host} è basato sul modulo Libre più recente {module}, che questa versione non supporta. Le pre-release di ha-libresync gestiscono questi hub in parte."
+    },
+    "volume_unknown": {
+      "message": "L'hub non ha ancora comunicato il volume, quindi non si può silenziare."
     }
   }
 }

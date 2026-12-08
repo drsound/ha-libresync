@@ -1,6 +1,6 @@
 """The hub as a media player. No `off` and no `on` — see `switch.py` for power."""
 
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +20,7 @@ from homeassistant.components.media_player.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import LibreSyncConfigEntry
@@ -58,10 +58,20 @@ SOURCE_KEYS = {
     "USB": "usb",
 }
 
-#: Where the volume to restore on unmute is kept across a restart. An attribute
-#: rather than storage, because `RestoreEntity` hands attributes back for free
-#: and this is worth exactly one integer.
-ATTR_MUTED_VOLUME = "libresync_muted_volume"
+#: The state attribute that carried the volume to restore up to 0.2.8. Read
+#: once, so an update while muted keeps the saved volume; no longer written.
+LEGACY_ATTR_MUTED_VOLUME = "libresync_muted_volume"
+
+
+@dataclass
+class _MuteStoredData(ExtraStoredData):
+    """The volume a simulated mute restores, kept with the entity's restore data."""
+
+    muted_volume: int | None
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
 
 #: The hub pushes the position about once a second while playing. A push that
 #: lands within this distance of where the frontend extrapolates it is not
@@ -198,11 +208,9 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         return self._track.app
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Carries the saved volume so `RestoreEntity` can hand it back."""
-        if self._muted_volume is None:
-            return None
-        return {ATTR_MUTED_VOLUME: self._muted_volume}
+    def extra_restore_state_data(self) -> _MuteStoredData:
+        """The volume a simulated mute restores, for `RestoreEntity`."""
+        return _MuteStoredData(self._muted_volume)
 
     # --- commands ------------------------------------------------------------
 
@@ -236,23 +244,29 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         cancelled the simulation and there is nothing left to restore.
         """
         if mute:
-            volume = self.snapshot.volume
+            if (volume := self.snapshot.volume) is None:
+                # Nothing to restore later.
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN, translation_key="volume_unknown"
+                )
             await self._client.async_set_volume(0)
-            # Recorded only once the hub confirmed: a failed command changes
-            # nothing. Written here, because a hub already at zero pushes nothing.
-            if self._muted_volume is None:
+            # Recorded only once the hub confirmed, and only if the volume did
+            # not change again meanwhile: a failed command changes nothing.
+            # Written here, because a hub already at zero pushes nothing.
+            if self._muted_volume is None and self.snapshot.volume == 0:
                 self._muted_volume = volume
             self.async_write_ha_state()
             return
+        if self.snapshot.muted:
+            # Muted by the remote or the vendor's app: no command clears it,
+            # and the saved volume waits for a later unmute.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="muted_by_device"
+            )
         if (restore := self._muted_volume) is not None:
             await self._client.async_set_volume(restore)
             self._muted_volume = None
             self.async_write_ha_state()
-        elif self.snapshot.muted:
-            # Muted by the remote or the vendor's app: no command clears it.
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="muted_by_device"
-            )
 
     @handle_errors
     async def async_media_play(self) -> None:
@@ -344,8 +358,13 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        last = await self.async_get_last_state()
-        if last is not None and (saved := last.attributes.get(ATTR_MUTED_VOLUME)):
-            # Without this, a Home Assistant restart while muted strands the
-            # user at volume zero with the old level gone.
-            self._muted_volume = int(saved)
+        # Without this, a restart or a reload while muted strands the user at
+        # volume zero with the old level gone. Taken back only if the hub is
+        # still at zero: a volume changed meanwhile is the user's choice.
+        saved = None
+        if (stored := await self.async_get_last_extra_data()) is not None:
+            saved = stored.as_dict().get("muted_volume")
+        elif (last := await self.async_get_last_state()) is not None:
+            saved = last.attributes.get(LEGACY_ATTR_MUTED_VOLUME)
+        if isinstance(saved, int) and self.snapshot.volume == 0:
+            self._muted_volume = saved

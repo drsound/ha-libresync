@@ -163,8 +163,16 @@ async def test_setting_the_volume_sends_whole_percent(hass, config_entry, mock_c
 
 
 async def test_mute_saves_the_volume_and_gives_it_back(hass, config_entry, mock_client):
-    """The device has no writable mute, so this is volume 0 and back again."""
+    """The device has no writable mute, so this is volume 0 and back again.
+
+    The library returns only once the hub has reported the new volume.
+    """
     await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
     await hass.services.async_call(
         "media_player",
         "volume_mute",
@@ -172,9 +180,6 @@ async def test_mute_saves_the_volume_and_gives_it_back(hass, config_entry, mock_
         blocking=True,
     )
     mock_client.async_set_volume.assert_awaited_once_with(0)
-
-    push(mock_client, FULL_STATE.evolve(volume=0))
-    await hass.async_block_till_done()
     assert hass.states.get(ENTITY).attributes["is_volume_muted"] is True
 
     await hass.services.async_call(
@@ -436,3 +441,85 @@ async def test_resuming_at_the_same_position_does_not_reuse_the_time_of_the_paus
     attributes = hass.states.get(ENTITY).attributes
     assert attributes["media_position"] == 10
     assert attributes["media_position_updated_at"] - paused_at >= timedelta(minutes=5)
+
+
+async def test_mute_is_refused_until_the_hub_reports_its_volume(hass, config_entry, mock_client):
+    await setup(hass, config_entry, mock_client)
+    push(mock_client, FULL_STATE.evolve(volume=None))
+    await hass.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await _mute(hass, True)
+    assert err.value.translation_key == "volume_unknown"
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_a_volume_change_right_after_zero_is_confirmed_cancels_the_mute(
+    hass, config_entry, mock_client
+):
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, FULL_STATE.evolve(volume=level))
+        push(mock_client, FULL_STATE.evolve(volume=15))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    assert _muted_shown(hass) is False
+    mock_client.async_set_volume.reset_mock()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+
+async def test_a_hub_also_muted_by_its_remote_keeps_the_saved_volume(
+    hass, config_entry, mock_client
+):
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    push(mock_client, mock_client.state.evolve(muted=True))
+    await hass.async_block_till_done()
+    mock_client.async_set_volume.reset_mock()
+    with pytest.raises(ServiceValidationError):
+        await _mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, mock_client.state.evolve(muted=False))
+    await hass.async_block_till_done()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(28)
+
+
+async def test_the_mute_survives_a_reload_while_the_hub_stays_at_zero(
+    hass, config_entry, mock_client
+):
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert _muted_shown(hass) is True
+    assert "libresync_muted_volume" not in hass.states.get(ENTITY).attributes
+    mock_client.async_set_volume.reset_mock()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(28)
+
+
+async def test_the_mute_saved_by_0_2_8_is_taken_back(hass, config_entry, mock_client):
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache
+
+    mock_restore_cache(hass, [State(ENTITY, "idle", {"libresync_muted_volume": 33})])
+    mock_client.state = FULL_STATE.evolve(volume=0)
+    await setup(hass, config_entry, mock_client)
+    assert _muted_shown(hass) is True
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_awaited_once_with(33)
