@@ -523,3 +523,27 @@ async def test_the_mute_saved_by_0_2_8_is_taken_back(hass, config_entry, mock_cl
     assert _muted_shown(hass) is True
     await _mute(hass, False)
     mock_client.async_set_volume.assert_awaited_once_with(33)
+
+
+@pytest.mark.parametrize(("reported", "muted"), [(0, True), (15, False)])
+async def test_a_saved_mute_waits_for_the_hubs_first_volume_report(
+    hass, config_entry, mock_client, reported, muted
+):
+    """The hub is available a few milliseconds before it reports its volume."""
+    await setup(hass, config_entry, mock_client)
+
+    async def set_volume(level):
+        push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    await hass.config_entries.async_unload(config_entry.entry_id)
+    mock_client.state = FULL_STATE.evolve(volume=None)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert _muted_shown(hass) is False
+
+    push(mock_client, FULL_STATE.evolve(volume=reported))
+    await hass.async_block_till_done()
+    assert _muted_shown(hass) is muted

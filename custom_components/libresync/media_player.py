@@ -126,6 +126,8 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         self._attr_unique_id = unique_id_base
         #: The level to go back to on unmute, or None when we are not muting.
         self._muted_volume: int | None = None
+        #: A saved volume from before a restart, until the hub reports its own.
+        self._restored_muted_volume: int | None = None
         #: The state last written, to tell a position that only moved on.
         self._written = client.state
         #: The position last pushed, written or not: a write for another reason
@@ -210,6 +212,8 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
     @property
     def extra_restore_state_data(self) -> _MuteStoredData:
         """The volume a simulated mute restores, for `RestoreEntity`."""
+        if self._muted_volume is None:
+            return _MuteStoredData(self._restored_muted_volume)
         return _MuteStoredData(self._muted_volume)
 
     # --- commands ------------------------------------------------------------
@@ -299,6 +303,7 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         shared bus — and restoring the old level later would overwrite the
         choice they just made.
         """
+        self._take_back_mute(state.volume)
         received = self._received_position_ms
         self._received_position_ms = state.position_ms
         if self._position_on_course(state):
@@ -366,5 +371,18 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
             saved = stored.as_dict().get("muted_volume")
         elif (last := await self.async_get_last_state()) is not None:
             saved = last.attributes.get(LEGACY_ATTR_MUTED_VOLUME)
-        if isinstance(saved, int) and self.snapshot.volume == 0:
-            self._muted_volume = saved
+        if isinstance(saved, int):
+            self._restored_muted_volume = saved
+            self._take_back_mute(self.snapshot.volume)
+
+    def _take_back_mute(self, volume: int | None) -> None:
+        """Take back a restored mute if the hub reports it is still at zero.
+
+        The hub is available a few milliseconds before it reports its volume
+        (measured 2026-12-08: 5 to 9 ms), so the decision waits for that report.
+        """
+        if self._restored_muted_volume is None or volume is None:
+            return
+        if volume == 0:
+            self._muted_volume = self._restored_muted_volume
+        self._restored_muted_volume = None
