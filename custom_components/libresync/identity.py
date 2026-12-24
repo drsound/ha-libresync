@@ -55,6 +55,10 @@ async def async_adopt_mac(hass: HomeAssistant, entry: ConfigEntry[Any], info: Ls
     The entities and the device move with it, so their names, areas and history
     stay. An entry already on a MAC address is never moved: a hub that reports
     another one may be another hub that took over the address.
+
+    The move itself trusts the address, since the old UDN can no longer be
+    checked. With two newer hubs that swapped addresses before it, the entry
+    takes the other one's MAC address and keeps it: remove it and add it again.
     """
     old = entry.unique_id
     new = mac_identity(info.module, info.usn)
