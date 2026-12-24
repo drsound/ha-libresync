@@ -10,7 +10,6 @@ PLATFORMS: Final = [
     Platform.MEDIA_PLAYER,
     Platform.SWITCH,
     Platform.SELECT,
-    Platform.BINARY_SENSOR,
 ]
 
 #: What the hardware is, for `device_info`. The device description says

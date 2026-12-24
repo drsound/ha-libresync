@@ -8,7 +8,9 @@ a slow poll of its own for the two properties nothing announces, and that is a
 safety net rather than the mechanism.
 """
 
+import logging
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from aiolibresync import (
     POLL_INTERVAL,
@@ -18,10 +20,11 @@ from aiolibresync import (
     async_query_lssdp,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_MODULE,
@@ -32,6 +35,8 @@ from .const import (
     TLS_MODULES,
     TLS_POLL_INTERVAL,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 type LibreSyncConfigEntry = ConfigEntry[LibreSyncClient]
 
@@ -83,7 +88,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     # entities register. The hub's serial is a production code of the Libre
     # module, not the serial printed on the product, so the card does not carry
     # it; versions up to 0.2.1 put it there, and this clears it.
-    assert entry.unique_id is not None  # the config flow refuses an entry without one
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None  # the config flow refuses an entry without one
     device = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, entry.unique_id)},
@@ -95,7 +101,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     update_device = _device_updater(hass, device.id)
     entry.async_on_unload(client.subscribe(update_device))
     update_device(client.state)
+    unsubscribe_logger = client.subscribe(
+        _availability_logger(entry.data[CONF_HOST], client.state.available)
+    )
+    entry.async_on_unload(unsubscribe_logger)
 
+    @callback
+    def stop_logging(_event: Event) -> None:
+        """Stop logging: the connections close as Home Assistant stops."""
+        unsubscribe_logger()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_logging))
+
+    # The audio binary sensor of 0.2.x is gone: drop its registry entry, which
+    # would otherwise stay behind as an orphan.
+    registry = er.async_get(hass)
+    if audio := registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, DOMAIN, f"{entry.unique_id}_audio"
+    ):
+        registry.async_remove(audio)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
@@ -114,6 +138,28 @@ def _device_updater(hass: HomeAssistant, device_id: str) -> Callable[[DeviceStat
         dr.async_get(hass).async_update_device(device_id, model=state.model)
 
     return update
+
+
+def _availability_logger(host: str, available: bool) -> Callable[[DeviceState], None]:
+    """Log once when the hub becomes unavailable and once when it is back.
+
+    Here rather than in the entities, which would each log the same drop. The
+    client reconnects for ever without logging above debug, so this is the only
+    trace of an outage at the default level.
+    """
+
+    @callback
+    def log(state: DeviceState) -> None:
+        nonlocal available
+        if state.available == available:
+            return
+        available = state.available
+        if available:
+            _LOGGER.info("The hub at %s is back online", host)
+        else:
+            _LOGGER.info("The hub at %s is unavailable", host)
+
+    return log
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) -> bool:

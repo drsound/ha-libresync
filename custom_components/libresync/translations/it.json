@@ -3,7 +3,9 @@
     "abort": {
       "already_configured": "Il dispositivo è già configurato",
       "already_in_progress": "Il flusso di configurazione è già in corso",
-      "cannot_connect": "Impossibile connettersi"
+      "cannot_connect": "Impossibile connettersi",
+      "reconfigure_successful": "La riconfigurazione è stata completata",
+      "unique_id_mismatch": "L'hub a questo indirizzo non è quello con cui è stata configurata questa voce. Per aggiungerlo, configuralo come nuovo hub."
     },
     "error": {
       "cannot_connect": "Impossibile connettersi",
@@ -12,6 +14,14 @@
     "step": {
       "discovery_confirm": {
         "description": "Vuoi configurare {name}?"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "Il nome host o l'indirizzo IP dell'hub, per esempio 192.168.1.50."
+        }
       },
       "user": {
         "data": {
@@ -64,11 +74,6 @@
           "editor": "In modifica nell'app"
         }
       }
-    },
-    "binary_sensor": {
-      "audio": {
-        "name": "Audio"
-      }
     }
   },
   "exceptions": {
@@ -78,11 +83,17 @@
     "invalid_source": {
       "message": "L'hub non ha una sorgente chiamata {source}."
     },
+    "muted_by_device": {
+      "message": "L'hub è silenziato dal telecomando o dall'app del produttore, e da Home Assistant non si può togliere il silenzio."
+    },
     "not_confirmed": {
       "message": "L'hub non ha confermato il comando in tempo, quindi potrebbe non essere stato eseguito."
     },
     "not_connected": {
       "message": "L'hub non è connesso, quindi il comando non è stato inviato."
+    },
+    "volume_unknown": {
+      "message": "L'hub non ha ancora comunicato il volume. Riprova tra un momento."
     }
   }
 }

@@ -16,5 +16,6 @@ async def test_diagnostics_carry_the_state_and_hide_the_address(
 
     assert "client" in result
     assert result["entry"]["data"][CONF_HOST] == "**REDACTED**"
-    # The UDN stays: it is what tells two hubs apart in one bug report.
+    # The UDN stays: it is the entry's identity, and its node part is random,
+    # not the hub's MAC.
     assert result["entry"]["unique_id"].startswith("uuid:")

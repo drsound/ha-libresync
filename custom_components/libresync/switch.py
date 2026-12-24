@@ -2,7 +2,7 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from aiolibresync import DeviceState, LibreSyncClient
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
@@ -26,7 +26,6 @@ SWITCHES: tuple[LibreSyncSwitchDescription, ...] = (
     LibreSyncSwitchDescription(
         key="power",
         translation_key="power",
-        icon="mdi:power",
         value=lambda state: state.power,
         # The client reads the current state before acting, because `02 0f` is a
         # toggle that ignores its data byte. The vendor's own app skips that
@@ -58,7 +57,8 @@ async def async_setup_entry(
     entry: LibreSyncConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    assert entry.unique_id is not None
+    if TYPE_CHECKING:
+        assert entry.unique_id is not None
     client = entry.runtime_data
     async_add_entities(
         LibreSyncSwitch(client, entry.unique_id, entry.title, description)
@@ -83,6 +83,9 @@ class LibreSyncSwitch(LibreSyncEntity, SwitchEntity):
         super().__init__(client, unique_id_base, name)
         self.entity_description = description
         self._attr_unique_id = f"{unique_id_base}_{description.key}"
+
+    def _shown(self, state: DeviceState) -> object:
+        return self.entity_description.value(state)
 
     @property
     def is_on(self) -> bool | None:

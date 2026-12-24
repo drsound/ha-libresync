@@ -9,6 +9,7 @@ Both paths also store the Libre module the hub reports over LSSDP, which is what
 tells a newer hub, whose 7777 needs TLS, from the original one.
 """
 
+import asyncio
 from typing import Any
 from urllib.parse import urlparse
 
@@ -41,14 +42,9 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST]
-            device = await async_probe(host)
-            if device is None:
-                errors["base"] = "cannot_connect"
-            elif not device.udn:
-                # Reachable and controllable, but its UPnP service does not
-                # answer, so nothing identifies it. The message says how to
-                # bring the service back.
-                errors["base"] = "no_identity"
+            device = await _async_identify(host)
+            if isinstance(device, str):
+                errors["base"] = device
             else:
                 await self.async_set_unique_id(device.udn, raise_on_progress=False)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: host})
@@ -61,6 +57,30 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             # Typed as probatio since 2026.10, which 2026.8 does not ship; a
             # voluptuous schema is still accepted.
             data_schema=STEP_USER_SCHEMA,  # type: ignore[arg-type]
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """A new address for a hub already added. It must answer as the same hub."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            host = user_input[CONF_HOST]
+            device = await _async_identify(host)
+            if isinstance(device, str):
+                errors["base"] = device
+            else:
+                await self.async_set_unique_id(device.udn, raise_on_progress=False)
+                self._abort_if_unique_id_mismatch()
+                return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_SCHEMA,  # type: ignore[arg-type]
+                user_input or entry.data,
+            ),
             errors=errors,
         )
 
@@ -84,11 +104,11 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         # Generous matcher, strict probe. The description says what a host
         # claims to be; the connection to 50006, which sends nothing, says what
         # it is.
-        if not await async_probe_control(host):
+        reachable, lssdp = await asyncio.gather(async_probe_control(host), async_query_lssdp(host))
+        if not reachable:
             return self.async_abort(reason="cannot_connect")
 
         # The name comes from the description Home Assistant has already fetched.
-        lssdp = await async_query_lssdp(host)
         self._discovered = DiscoveredDevice(
             host=host,
             udn=udn,
@@ -112,6 +132,16 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="discovery_confirm", description_placeholders={"name": name}
         )
+
+
+async def _async_identify(host: str) -> DiscoveredDevice | str:
+    """Probe a hub by address, returning it or the error to show."""
+    device = await async_probe(host)
+    if device is None:
+        return "cannot_connect"
+    if not device.udn:
+        return "no_identity"
+    return device
 
 
 def _entry_data(host: str, module: str | None) -> dict[str, Any]:

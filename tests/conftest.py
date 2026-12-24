@@ -1,9 +1,16 @@
 """Fixtures shared by every test: a client that never opens a socket."""
 
+from collections.abc import Iterator
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
-from aiolibresync import DeviceState, DiscoveredDevice, LibreSyncClient, PlayState, Source
+from aiolibresync import (
+    DeviceState,
+    DiscoveredDevice,
+    LibreSyncClient,
+    PlayState,
+    Source,
+)
 from homeassistant.const import CONF_HOST
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -63,11 +70,17 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 
 
 @pytest.fixture(autouse=True)
-def silent_lssdp():
-    """Setup asks LSSDP for the module of an entry that lacks it. Nothing answers
-    in the tests unless one patches it to."""
-    with patch("custom_components.libresync.async_query_lssdp", AsyncMock(return_value=None)):
-        yield
+def mock_lssdp() -> Iterator[AsyncMock]:
+    """LSSDP, silent unless a test changes the return value.
+
+    Patched where setup and the config flow look it up.
+    """
+    lssdp = AsyncMock(return_value=None)
+    with (
+        patch("custom_components.libresync.async_query_lssdp", lssdp),
+        patch("custom_components.libresync.config_flow.async_query_lssdp", lssdp),
+    ):
+        yield lssdp
 
 
 @pytest.fixture

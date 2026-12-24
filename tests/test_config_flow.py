@@ -288,3 +288,83 @@ async def test_the_module_the_hub_reports_is_stored(hass, source):
             result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_HOST: HOST, CONF_MODULE: "LS10"}
+
+
+NEW_HOST = "192.168.10.99"
+
+
+async def test_a_hub_can_be_given_a_new_address(hass, config_entry):
+    config_entry.add_to_hass(hass)
+    result = await config_entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    with _probe(replace(FOUND, host=NEW_HOST)):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: NEW_HOST}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert dict(config_entry.data) == {CONF_HOST: NEW_HOST}
+
+
+@pytest.mark.parametrize(
+    ("found", "error"), [(None, "cannot_connect"), (FOUND_WITHOUT_UDN, "no_identity")]
+)
+async def test_a_new_address_that_is_not_a_hub_is_reported(hass, config_entry, found, error):
+    config_entry.add_to_hass(hass)
+    result = await config_entry.start_reconfigure_flow(hass)
+    with _probe(found):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: NEW_HOST}
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    assert config_entry.data[CONF_HOST] == HOST
+
+
+async def test_a_new_address_that_answers_as_another_hub_is_refused(hass, config_entry):
+    config_entry.add_to_hass(hass)
+    result = await config_entry.start_reconfigure_flow(hass)
+    other = replace(FOUND, host=NEW_HOST, udn="uuid:00000000-0000-0000-0000-000000000000")
+    with _probe(other):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: NEW_HOST}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"
+    assert config_entry.data[CONF_HOST] == HOST
+
+
+async def test_a_discovered_hub_silent_on_lssdp_is_still_offered(hass, mock_lssdp):
+    mock_lssdp.return_value = None
+    with _probe(FOUND):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "ssdp"}, data=SSDP_INFO
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "discovery_confirm"
+
+
+async def test_a_new_address_of_a_hub_being_discovered_is_refused_as_another_hub(
+    hass, config_entry
+):
+    """A discovery in progress for that hub must not hide the real reason."""
+    other = "uuid:00000000-0000-0000-0000-000000000000"
+    config_entry.add_to_hass(hass)
+    with _probe(replace(FOUND, host=NEW_HOST, udn=other)):
+        await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "ssdp"},
+            data=replace(
+                SSDP_INFO,
+                ssdp_location=f"http://{NEW_HOST}:38400/description.xml",
+                upnp={**SSDP_INFO.upnp, "UDN": other},
+            ),
+        )
+        result = await config_entry.start_reconfigure_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: NEW_HOST}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "unique_id_mismatch"

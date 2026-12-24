@@ -1,11 +1,13 @@
 """Setting the entry up, and taking it down again."""
 
+import logging
 from unittest.mock import patch
 
 from aiolibresync import NotConnectedError
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.libresync.const import CONNECT_TIMEOUT, DOMAIN
@@ -138,3 +140,73 @@ async def test_the_device_takes_the_name_the_hub_announced(hass, mock_client):
     assert device is not None
     assert device.name == "Living room"
     assert hass.states.get("media_player.living_room") is not None
+
+
+async def test_an_outage_is_logged_once_when_it_starts_and_once_when_it_ends(
+    hass, config_entry, mock_client, caplog
+):
+    await _setup(hass, config_entry, mock_client)
+    caplog.set_level(logging.INFO, logger="custom_components.libresync")
+    caplog.clear()
+
+    down = FULL_STATE.evolve(available=False)
+    for state in (down, down.evolve(volume=10), down):
+        push(mock_client, state)
+    for state in (FULL_STATE, FULL_STATE.evolve(volume=10)):
+        push(mock_client, state)
+    await hass.async_block_till_done()
+
+    assert [r.getMessage() for r in caplog.records if r.name == "custom_components.libresync"] == [
+        f"The hub at {HOST} is unavailable",
+        f"The hub at {HOST} is back online",
+    ]
+    assert all(
+        r.levelno == logging.INFO for r in caplog.records if r.name == "custom_components.libresync"
+    )
+
+
+async def _setup_with(hass, entry, client) -> None:
+    entry.add_to_hass(hass)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=client):
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+
+async def test_a_hub_silent_on_lssdp_is_retried_as_before(
+    hass, config_entry, mock_client, mock_lssdp
+):
+    mock_lssdp.return_value = None
+    mock_client.async_connect.side_effect = NotConnectedError("no answer")
+    await _setup_with(hass, config_entry, mock_client)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_an_unexpected_connect_error_fails_setup(hass, config_entry, mock_client):
+    mock_client.async_connect.side_effect = RuntimeError("boom")
+    await _setup_with(hass, config_entry, mock_client)
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+
+async def test_the_connections_closing_as_home_assistant_stops_are_not_logged(
+    hass, config_entry, mock_client, caplog
+):
+    await _setup(hass, config_entry, mock_client)
+    caplog.set_level(logging.INFO, logger="custom_components.libresync")
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    caplog.clear()
+
+    push(mock_client, FULL_STATE.evolve(available=False))
+    await hass.async_block_till_done()
+    assert not [r for r in caplog.records if r.name == "custom_components.libresync"]
+
+
+async def test_the_audio_sensor_of_older_versions_is_removed(hass, config_entry, mock_client):
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create("binary_sensor", DOMAIN, f"{UDN}_audio", config_entry=config_entry)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert registry.async_get_entity_id("binary_sensor", DOMAIN, f"{UDN}_audio") is None

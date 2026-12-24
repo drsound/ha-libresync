@@ -3,7 +3,9 @@
     "abort": {
       "already_configured": "Device is already configured",
       "already_in_progress": "Configuration flow is already in progress",
-      "cannot_connect": "Failed to connect"
+      "cannot_connect": "Failed to connect",
+      "reconfigure_successful": "Re-configuration was successful",
+      "unique_id_mismatch": "The hub at this address is not the one this entry was set up with. To add it, set it up as a new hub."
     },
     "error": {
       "cannot_connect": "Failed to connect",
@@ -12,6 +14,14 @@
     "step": {
       "discovery_confirm": {
         "description": "Do you want to set up {name}?"
+      },
+      "reconfigure": {
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of the hub, for example 192.168.1.50."
+        }
       },
       "user": {
         "data": {
@@ -64,11 +74,6 @@
           "editor": "Being edited in the app"
         }
       }
-    },
-    "binary_sensor": {
-      "audio": {
-        "name": "Audio"
-      }
     }
   },
   "exceptions": {
@@ -78,11 +83,17 @@
     "invalid_source": {
       "message": "The hub has no source named {source}."
     },
+    "muted_by_device": {
+      "message": "The hub is muted by its remote or the vendor's app, and cannot be unmuted from Home Assistant."
+    },
     "not_confirmed": {
       "message": "The hub did not confirm the command in time, so it may not have taken effect."
     },
     "not_connected": {
       "message": "The hub is not connected, so the command was not sent."
+    },
+    "volume_unknown": {
+      "message": "The hub has not reported its volume yet. Try again in a moment."
     }
   }
 }
