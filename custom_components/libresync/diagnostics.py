@@ -23,6 +23,7 @@ TO_REDACT = {CONF_HOST}
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: LibreSyncConfigEntry
 ) -> dict[str, Any]:
+    client = getattr(entry, "runtime_data", None)
     return {
         "entry": {
             "title": entry.title,
@@ -31,5 +32,6 @@ async def async_get_config_entry_diagnostics(
             # random, not the hub's MAC. The library redacts its own part.
             "unique_id": entry.unique_id,
         },
-        "client": entry.runtime_data.diagnostics(),
+        # A setup that failed left no client, and is worth a report too.
+        "client": client.diagnostics() if client is not None else None,
     }
