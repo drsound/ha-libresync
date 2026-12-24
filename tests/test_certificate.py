@@ -10,12 +10,13 @@ import ssl
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, create_autospec, patch
 from uuid import uuid4
 
 import pytest
-from aiolibresync import NotConnectedError, PlayState
+from aiolibresync import LibreSyncClient, NotConnectedError, PlayState
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import (
@@ -30,6 +31,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.libresync.certificate import (
@@ -132,6 +134,25 @@ def test_a_key_with_a_password_is_refused_without_asking_for_it(owner):
 def test_a_key_of_another_certificate_is_refused(owner, other):
     with pytest.raises(CertificateError, match="unusable_certificate"):
         build_context(owner.options | {CONF_CLIENT_KEY: other.options[CONF_CLIENT_KEY]})
+
+
+def test_the_clients_own_certificate_need_not_come_first(owner, other):
+    """OpenSSL takes the first as the client's, and exports vary in their order.
+    With another one first, it refuses the key."""
+    chain = Pair(other.cert + owner.cert, owner.key, owner.encrypted_key)
+    assert chain.options[CONF_CLIENT_CERT].count("BEGIN CERTIFICATE") == 2
+    build_context(chain.options)
+
+
+def test_a_key_of_an_unsupported_kind_is_reported(owner):
+    with (
+        patch(
+            "custom_components.libresync.certificate.load_pem_private_key",
+            side_effect=UnsupportedAlgorithm("curve"),
+        ),
+        pytest.raises(CertificateError, match="invalid_key"),
+    ):
+        parse_key(owner.key)
 
 
 def test_no_key_is_left_on_disk(owner, other, tmp_path):
@@ -266,7 +287,7 @@ async def test_a_newer_hub_that_is_off_is_off_whatever_its_renderer_says(
 
 
 @pytest.mark.parametrize(
-    ("control", "reason"), [(True, "with the client certificate"), (False, "50006 and 7777")]
+    ("control", "reason"), [(True, "with the client certificate"), (False, "on its control ports")]
 )
 async def test_a_hub_that_refuses_the_certificate_is_told_from_one_that_is_off(
     hass, mock_client, owner, control, reason
@@ -284,6 +305,32 @@ async def test_a_certificate_openssl_no_longer_takes_fails_setup(hass, mock_clie
     assert entry.state is ConfigEntryState.SETUP_ERROR
     assert "Replace or remove it" in entry.reason
     constructor.assert_not_called()
+
+
+async def test_diagnostics_of_a_setup_that_failed_can_be_downloaded(
+    hass, mock_client, owner, other
+):
+    entry = _entry(owner.options | {CONF_CLIENT_KEY: other.options[CONF_CLIENT_KEY]})
+    await _setup(hass, entry, mock_client)
+    dump = await async_get_config_entry_diagnostics(hass, entry)
+    assert dump["client"] is None
+    assert dump["entry"]["client_certificate"] is True
+
+
+async def test_a_hub_that_was_off_does_not_count_that_time_as_played(
+    hass, mock_client, owner, freezer
+):
+    """Its renderer goes on saying PLAYING, at the position it had."""
+    playing = FULL_STATE.evolve(audio_state=None, play_state=PlayState.PLAYING, position_ms=35_000)
+    mock_client.state = playing
+    await _setup(hass, _entry(owner.options), mock_client)
+    push(mock_client, playing.evolve(power=False))
+    freezer.tick(datetime.timedelta(hours=1))
+    push(mock_client, playing)
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert state.state == MediaPlayerState.PLAYING
+    assert state.attributes["media_position_updated_at"] == dt_util.utcnow()
 
 
 async def test_diagnostics_say_there_is_a_certificate_and_nothing_of_it(hass, mock_client, owner):
@@ -329,24 +376,50 @@ async def _submit(hass, flow, upload, cert: bytes, key: bytes):
     )
 
 
-async def test_an_uploaded_certificate_is_checked_saved_and_used(hass, mock_client, owner, upload):
-    entry = _entry()
-    mock_client.media = False
-    await _setup(hass, entry, mock_client)
+@pytest.fixture
+def checker():
+    """The options flow's own client, apart from the entry's."""
+    client = create_autospec(LibreSyncClient, instance=True)
+    with patch(
+        "custom_components.libresync.config_flow.LibreSyncClient", return_value=client
+    ) as constructor:
+        client.constructor = constructor
+        yield client
 
-    mock_client.media = True
-    mock_client.async_connect.reset_mock()
-    with _client(mock_client) as constructor:
+
+@pytest.mark.parametrize("before", ["none", "same"])
+async def test_an_uploaded_certificate_is_checked_saved_and_used(
+    hass, mock_client, owner, upload, checker, before
+):
+    """The same one again is no change, and must reload the entry all the same:
+    the check's session may have cost the running one its pushes."""
+    entry = _entry(owner.options if before == "same" else None)
+    mock_client.module = "LS10"
+    entry.add_to_hass(hass)
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client) as running:
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        mock_client.async_connect.reset_mock()
         flow = await hass.config_entries.options.async_init(entry.entry_id)
+        if before == "same":
+            flow = await hass.config_entries.options.async_configure(
+                flow["flow_id"], {"next_step_id": "certificate"}
+            )
         assert flow["step_id"] == "certificate"
         result = await _submit(hass, flow, upload, owner.cert, owner.key)
         await hass.async_block_till_done()
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert dict(entry.options) == owner.options
-    # Once to check it, once for the reloaded entry.
-    assert mock_client.async_connect.await_count == 2
-    assert constructor.call_args.kwargs["media_ssl"] is not None
+    # The check, over TLS, and closed again.
+    assert checker.constructor.call_args.args == (HOST,)
+    assert isinstance(checker.constructor.call_args.kwargs["media_ssl"], ssl.SSLContext)
+    checker.async_connect.assert_awaited_once()
+    checker.async_disconnect.assert_awaited_once()
+    # The entry, reloaded with it.
+    mock_client.async_disconnect.assert_awaited_once()
+    mock_client.async_connect.assert_awaited_once()
+    assert isinstance(running.call_args.kwargs["media_ssl"], ssl.SSLContext)
     assert entry.state is ConfigEntryState.LOADED
 
 
@@ -454,3 +527,19 @@ async def test_only_a_newer_hub_has_options(hass, module, offered):
     entry = _entry(module=module)
     entry.add_to_hass(hass)
     assert entry.supports_options is offered
+
+
+@pytest.mark.parametrize("module", ["LS10", "LS9"])
+async def test_options_asked_for_before_the_module_is_known(hass, module):
+    """Home Assistant keeps the first answer, so a hub silent on LSSDP when it
+    was added must not be left with a no."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=MAC, data={CONF_HOST: HOST})
+    entry.add_to_hass(hass)
+    assert entry.supports_options is True
+    hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MODULE: module})
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    if module == "LS10":
+        assert result["step_id"] == "certificate"
+    else:
+        assert result["reason"] == "no_certificate_needed"

@@ -9,7 +9,8 @@
     },
     "error": {
       "cannot_connect": "Impossibile connettersi",
-      "no_identity": "L'hub risponde, ma il suo servizio UPnP no, quindi non può identificarsi. Verifica che niente blocchi la porta TCP 38400 e la porta UDP 1900, poi scollega l'hub dalla corrente, ricollegalo, aspetta un minuto e riprova."
+      "no_identity": "L'hub risponde, ma il suo servizio UPnP no, quindi non può identificarsi. Verifica che niente blocchi la porta TCP 38400 e la porta UDP 1900, poi scollega l'hub dalla corrente, ricollegalo, aspetta un minuto e riprova.",
+      "no_lssdp": "L'hub risponde, ma non sulla porta UDP 1800, dove gli hub più recenti dicono chi sono. Riprova; se continua, verifica che niente blocchi quella porta."
     },
     "step": {
       "discovery_confirm": {
@@ -34,6 +35,9 @@
     }
   },
   "options": {
+    "abort": {
+      "no_certificate_needed": "Questo hub non ha bisogno di un certificato client."
+    },
     "error": {
       "cannot_connect": "Impossibile connettersi",
       "certificate_refused": "L'hub risponde, ma non ha aperto la porta 7777 con questo certificato. Se l'hub è stato appena acceso, aspetta un minuto e riprova.",
@@ -111,8 +115,11 @@
     }
   },
   "exceptions": {
+    "another_hub": {
+      "message": "All'indirizzo {host} ora risponde un altro hub. Questa voce viene ritentata finché Home Assistant non scopre il suo hub, o finché non le dai il nuovo indirizzo con Riconfigura."
+    },
     "cannot_connect": {
-      "message": "L'hub all'indirizzo {host} non ha risposto sulle porte 50006 e 7777."
+      "message": "L'hub all'indirizzo {host} non ha risposto sulle sue porte di controllo."
     },
     "certificate_refused": {
       "message": "L'hub all'indirizzo {host} risponde, ma non ha aperto la porta 7777 con il certificato client. Se continua, sostituisci o rimuovi il certificato nelle opzioni di questa voce."

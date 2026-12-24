@@ -150,13 +150,16 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         it after a return to Streaming. That was seen again on this hardware
         with the hub switched *off*.
         """
-        playback = self.snapshot.playback
+        return self._state_of(self.snapshot)
+
+    def _state_of(self, state: DeviceState) -> MediaPlayerState | None:
+        playback = state.playback
         if self._client.module in TLS_MODULES:
             # No audio report reaches 50006 on the newer hubs, so `playback` is
             # the renderer's answer, which cannot be believed on a hub that is
             # off. Without a client certificate there is none, and power is all
             # there is to go on.
-            power = self.snapshot.power
+            power = state.power
             if power is False:
                 return MediaPlayerState.OFF
             if playback is None or not self._client.media:
@@ -334,8 +337,8 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         # or stopped: the frontend extrapolates from that time only while
         # playing. The last push, not the last write, since a position pushed
         # on course is not written.
-        playing = state.playback is PlayState.PLAYING
-        was_playing = self._written.playback is PlayState.PLAYING
+        playing = self._state_of(state) is MediaPlayerState.PLAYING
+        was_playing = self._state_of(self._written) is MediaPlayerState.PLAYING
         if state.position_ms != received or playing != was_playing:
             self._take_position(state)
         self._written = state

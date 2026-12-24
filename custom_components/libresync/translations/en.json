@@ -9,7 +9,8 @@
     },
     "error": {
       "cannot_connect": "Failed to connect",
-      "no_identity": "The hub answers, but its UPnP service does not, so it cannot identify itself. Check that nothing blocks TCP port 38400 and UDP port 1900, then unplug the hub from the mains, plug it back in, wait a minute, and try again."
+      "no_identity": "The hub answers, but its UPnP service does not, so it cannot identify itself. Check that nothing blocks TCP port 38400 and UDP port 1900, then unplug the hub from the mains, plug it back in, wait a minute, and try again.",
+      "no_lssdp": "The hub answers, but not on UDP port 1800, where the newer hubs say which one they are. Try again; if it goes on, check that nothing blocks that port."
     },
     "step": {
       "discovery_confirm": {
@@ -34,6 +35,9 @@
     }
   },
   "options": {
+    "abort": {
+      "no_certificate_needed": "This hub needs no client certificate."
+    },
     "error": {
       "cannot_connect": "Failed to connect",
       "certificate_refused": "The hub answers, but it did not open port 7777 with this certificate. If the hub has just been switched on, wait a minute and try again.",
@@ -111,8 +115,11 @@
     }
   },
   "exceptions": {
+    "another_hub": {
+      "message": "Another hub now answers at {host}. This entry is retried until Home Assistant discovers its own hub, or you give it the new address with Reconfigure."
+    },
     "cannot_connect": {
-      "message": "The hub at {host} did not answer on ports 50006 and 7777."
+      "message": "The hub at {host} did not answer on its control ports."
     },
     "certificate_refused": {
       "message": "The hub at {host} answers, but did not open port 7777 with the client certificate. If it goes on, replace or remove the certificate in the options of this entry."

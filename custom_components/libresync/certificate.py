@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import (
     Encoding,
     NoEncryption,
@@ -39,7 +40,7 @@ def parse_certificate(data: bytes) -> str:
     """The certificates in a PEM file, and nothing else that was in it."""
     try:
         certificates = load_pem_x509_certificates(data)
-    except ValueError as err:
+    except (ValueError, UnsupportedAlgorithm) as err:
         raise CertificateError("invalid_certificate") from err
     return "".join(cert.public_bytes(Encoding.PEM).decode() for cert in certificates)
 
@@ -50,7 +51,7 @@ def parse_key(data: bytes) -> str:
         key = load_pem_private_key(data, password=None)
     except TypeError as err:  # how it says that the key needs a password
         raise CertificateError("encrypted_key") from err
-    except ValueError as err:
+    except (ValueError, UnsupportedAlgorithm) as err:
         raise CertificateError("invalid_key") from err
     return key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
 
@@ -70,7 +71,7 @@ def build_context(options: Mapping[str, Any]) -> ssl.SSLContext:
     # alone, and gone when the block ends.
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory, "client.pem")
-        path.write_text(options[CONF_CLIENT_CERT] + options[CONF_CLIENT_KEY], encoding="ascii")
+        path.write_text(_own_first(options) + options[CONF_CLIENT_KEY], encoding="ascii")
         try:
             context.load_cert_chain(path)
         except ssl.SSLError as err:
@@ -79,3 +80,15 @@ def build_context(options: Mapping[str, Any]) -> ssl.SSLContext:
             _LOGGER.warning("The client certificate cannot be used: %s", err.reason)
             raise CertificateError("unusable_certificate") from err
     return context
+
+
+def _own_first(options: Mapping[str, Any]) -> str:
+    """The certificates, the key's own before those of its issuers.
+
+    OpenSSL takes the first as the client's, and the tools that write these
+    files do not all put it there.
+    """
+    key = load_pem_private_key(options[CONF_CLIENT_KEY].encode(), password=None).public_key()
+    certificates = load_pem_x509_certificates(options[CONF_CLIENT_CERT].encode())
+    certificates.sort(key=lambda certificate: certificate.public_key() != key)
+    return "".join(cert.public_bytes(Encoding.PEM).decode() for cert in certificates)

@@ -25,6 +25,7 @@ TO_REDACT = {CONF_HOST}
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: LibreSyncConfigEntry
 ) -> dict[str, Any]:
+    client = getattr(entry, "runtime_data", None)
     return {
         "entry": {
             "title": entry.title,
@@ -36,5 +37,6 @@ async def async_get_config_entry_diagnostics(
             # newer hub is keyed on its MAC address, which does not stay.
             "unique_id": REDACTED if is_mac(entry.unique_id) else entry.unique_id,
         },
-        "client": entry.runtime_data.diagnostics(),
+        # A setup that failed left no client, and is worth a report too.
+        "client": client.diagnostics() if client is not None else None,
     }

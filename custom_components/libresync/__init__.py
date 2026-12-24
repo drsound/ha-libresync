@@ -35,9 +35,17 @@ from .const import (
     DOMAIN,
     MANUFACTURER,
     PLATFORMS,
+    TLS_MODULES,
     TLS_POLL_INTERVAL,
 )
-from .identity import async_adopt_mac, awaits_mac, is_newer_hub
+from .identity import (
+    async_adopt_mac,
+    async_move_registries,
+    awaits_mac,
+    is_mac,
+    is_newer_hub,
+    ran_in_plaintext,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -63,11 +71,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     if CONF_MODULE not in entry.data or awaits_mac(entry):
         lssdp = await async_query_lssdp(entry.data[CONF_HOST])
         if lssdp is not None:
+            if lssdp.module in TLS_MODULES and ran_in_plaintext(hass, entry):
+                # A newer hub took over the address of an original one. Retried
+                # until discovery or the user gives the entry its new address.
+                raise ConfigEntryNotReady(
+                    translation_domain=DOMAIN,
+                    translation_key="another_hub",
+                    translation_placeholders={"host": entry.data[CONF_HOST]},
+                )
             if CONF_MODULE not in entry.data and lssdp.module is not None:
                 hass.config_entries.async_update_entry(
                     entry, data={**entry.data, CONF_MODULE: lssdp.module}
                 )
             await async_adopt_mac(hass, entry, lssdp)
+    if entry.unique_id is not None and is_mac(entry.unique_id):
+        async_move_registries(hass, entry, entry.unique_id)
     host = entry.data[CONF_HOST]
     newer = is_newer_hub(entry)
     context = None

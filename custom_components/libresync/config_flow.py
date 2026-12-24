@@ -25,6 +25,7 @@ from aiolibresync import (
 )
 from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import (
+    SOURCE_IGNORE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -77,8 +78,13 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_supports_options_flow(cls, config_entry: ConfigEntry[Any]) -> bool:
-        """Only a newer hub has an option: the certificate for its port 7777."""
-        return is_newer_hub(config_entry)
+        """Only a newer hub has an option: the certificate for its port 7777.
+
+        Home Assistant asks once and keeps the answer, perhaps before setup has
+        learnt the module, so an unknown one counts as a yes. The flow itself
+        turns an original hub away.
+        """
+        return CONF_MODULE not in config_entry.data or is_newer_hub(config_entry)
 
     @staticmethod
     @callback
@@ -97,10 +103,12 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(identity(device), raise_on_progress=False)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: host})
                 self._abort_if_address_configured(device)
-                return self.async_create_entry(
-                    title=device.name or DEFAULT_NAME,
-                    data=_entry_data(host, device.module),
-                )
+                if not self._may_be_a_known_hub(device):
+                    return self.async_create_entry(
+                        title=device.name or DEFAULT_NAME,
+                        data=_entry_data(host, device.module),
+                    )
+                errors["base"] = "no_lssdp"
         return self.async_show_form(
             step_id="user",
             # Typed as probatio since 2026.10, which 2026.8 does not ship; a
@@ -121,16 +129,27 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             if isinstance(device, str):
                 errors["base"] = device
             else:
-                await self.async_set_unique_id(identity(device), raise_on_progress=False)
-                if awaits_mac(entry) and device.module in TLS_MODULES:
+                unique_id = identity(device)
+                await self.async_set_unique_id(unique_id, raise_on_progress=False)
+                if entry.unique_id in (unique_id, device.udn):
+                    pass
+                elif is_newer_hub(entry) and device.lssdp_usn is None:
+                    # Its UDN says nothing, and its LSSDP reply was lost.
+                    errors["base"] = "no_lssdp"
+                elif awaits_mac(entry) and device.module in TLS_MODULES:
                     # Keyed on a UDN the hub has replaced since, so a mismatch
                     # says nothing. The user says it is this hub, and setup
                     # moves the entry to the MAC address, unless another entry
-                    # has it already.
-                    self._abort_if_unique_id_configured()
+                    # has it already. An ignored discovery gives way to it.
+                    other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                        DOMAIN, unique_id or ""
+                    )
+                    if other is not None and other.source != SOURCE_IGNORE:
+                        return self.async_abort(reason="already_configured")
                 else:
-                    self._abort_if_unique_id_mismatch()
-                return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
+                    return self.async_abort(reason="unique_id_mismatch")
+                if not errors:
+                    return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
@@ -177,6 +196,8 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(unique_id)
             self._abort_if_unique_id_configured(updates={CONF_HOST: host})
         self._abort_if_address_configured(self._discovered)
+        if self._may_be_a_known_hub(self._discovered):
+            return self.async_abort(reason="cannot_connect")
         self.context["title_placeholders"] = {"name": self._discovered.name or DEFAULT_NAME}
         return await self.async_step_discovery_confirm()
 
@@ -190,6 +211,16 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         if device.module is None or device.module in TLS_MODULES:
             self._async_abort_entries_match({CONF_HOST: device.host})
 
+    def _may_be_a_known_hub(self, device: DiscoveredDevice) -> bool:
+        """Whether this may be a newer hub that has an entry, at a new address.
+
+        A hub silent on LSSDP shows only its UDN, and a newer one replaces that.
+        Asking again settles it: a lost reply is rare.
+        """
+        return device.module is None and any(
+            is_newer_hub(entry) for entry in self._async_current_entries(include_ignore=False)
+        )
+
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -197,6 +228,11 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self._discovered is not None
         name = self._discovered.name or DEFAULT_NAME
         if user_input is not None:
+            # The hub may have been added, or its entry moved to the MAC address
+            # or here, while this was waiting for an answer. Going on would
+            # replace that entry, options included.
+            self._abort_if_unique_id_configured(updates={CONF_HOST: self._discovered.host})
+            self._abort_if_address_configured(self._discovered)
             return self.async_create_entry(
                 title=name, data=_entry_data(self._discovered.host, self._discovered.module)
             )
@@ -210,6 +246,8 @@ class LibreSyncOptionsFlow(OptionsFlowWithReload):
     """The owner's client certificate for a newer hub: upload, replace, remove."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if not is_newer_hub(self.config_entry):
+            return self.async_abort(reason="no_certificate_needed")
         if CONF_CLIENT_CERT in self.config_entry.options:
             return self.async_show_menu(
                 step_id="init", menu_options=["certificate", "remove_certificate"]
@@ -224,6 +262,11 @@ class LibreSyncOptionsFlow(OptionsFlowWithReload):
         if user_input is not None:
             options, errors = await self._async_check(user_input)
             if not errors:
+                if options == self.config_entry.options:
+                    # Not a change, so nothing would reload. The check opened a
+                    # second session from this address, which can cost the
+                    # running one its pushes, and a failed setup can go on now.
+                    self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
                 return self.async_create_entry(data=options)
         # An upload is gone once read, so after an error both are asked again.
         return self.async_show_form(
