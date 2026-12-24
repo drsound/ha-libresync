@@ -35,6 +35,7 @@ from .const import (
     TLS_MODULES,
     TLS_POLL_INTERVAL,
 )
+from .identity import async_adopt_mac, awaits_mac
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,13 +55,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     # entities that need 7777 are not created, and power is polled more often.
     # An entry without the module, from before 0.3 or added while the LSSDP
     # reply was lost, asks again: on an LS10 hub the 7777 attempt below fails
-    # and the retry asks once more, so a lost reply corrects itself.
-    if CONF_MODULE not in entry.data:
+    # and the retry asks once more, so a lost reply corrects itself. A newer
+    # hub's entry from before 0.3.0b5 is keyed on a UDN the hub replaces: the
+    # same reply carries the identity to move it to.
+    if CONF_MODULE not in entry.data or awaits_mac(entry):
         lssdp = await async_query_lssdp(entry.data[CONF_HOST])
-        if lssdp is not None and lssdp.module is not None:
-            hass.config_entries.async_update_entry(
-                entry, data={**entry.data, CONF_MODULE: lssdp.module}
-            )
+        if lssdp is not None:
+            if CONF_MODULE not in entry.data and lssdp.module is not None:
+                hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_MODULE: lssdp.module}
+                )
+            await async_adopt_mac(hass, entry, lssdp)
     media = entry.data.get(CONF_MODULE) not in TLS_MODULES
     client = LibreSyncClient(
         entry.data[CONF_HOST],

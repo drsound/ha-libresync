@@ -1,9 +1,10 @@
-"""Two ways in, one identity: the hub's UPnP UDN.
+"""Two ways in, one identity: the hub's UPnP UDN, or a newer hub's MAC address.
 
 Discovery sees the UDN without connecting, and the manual path reads it from the
 device description: on port 38400, or on the newer hubs wherever a search reply
 says. A hub whose UPnP service does not answer cannot be added, and the error
-says how to bring it back: restarting the hub.
+says how to bring it back: restarting the hub. See `identity.py` for the newer
+hubs, which do not keep their UDN.
 
 Both paths also store the Libre module the hub reports over LSSDP, which is what
 tells a newer hub, whose 7777 needs TLS, from the original one.
@@ -24,7 +25,8 @@ from homeassistant.helpers.service_info.ssdp import (
     SsdpServiceInfo,
 )
 
-from .const import CONF_MODULE, DEFAULT_NAME, DOMAIN
+from .const import CONF_MODULE, DEFAULT_NAME, DOMAIN, TLS_MODULES
+from .identity import awaits_mac, identity
 
 STEP_USER_SCHEMA = vol.Schema({vol.Required(CONF_HOST): TextSelector()})
 
@@ -46,8 +48,9 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             if isinstance(device, str):
                 errors["base"] = device
             else:
-                await self.async_set_unique_id(device.udn, raise_on_progress=False)
+                await self.async_set_unique_id(identity(device), raise_on_progress=False)
                 self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+                self._abort_if_address_configured(device)
                 return self.async_create_entry(
                     title=device.name or DEFAULT_NAME,
                     data=_entry_data(host, device.module),
@@ -72,8 +75,15 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             if isinstance(device, str):
                 errors["base"] = device
             else:
-                await self.async_set_unique_id(device.udn, raise_on_progress=False)
-                self._abort_if_unique_id_mismatch()
+                await self.async_set_unique_id(identity(device), raise_on_progress=False)
+                if awaits_mac(entry) and device.module in TLS_MODULES:
+                    # Keyed on a UDN the hub has replaced since, so a mismatch
+                    # says nothing. The user says it is this hub, and setup
+                    # moves the entry to the MAC address, unless another entry
+                    # has it already.
+                    self._abort_if_unique_id_configured()
+                else:
+                    self._abort_if_unique_id_mismatch()
                 return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
         return self.async_show_form(
             step_id="reconfigure",
@@ -89,7 +99,8 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
 
         The UDN arrives in the `USN` header, so a hub already added, or ignored,
         is recognised before anything is sent to it, and followed to its new
-        address. The address comes from `LOCATION`, never from the description's
+        address. A newer hub replaces its UDN, so it is recognised only after its
+        LSSDP reply. The address comes from `LOCATION`, never from the description's
         `URLBase`, which on this hardware still carries an address from months
         ago.
         """
@@ -114,9 +125,24 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             udn=udn,
             name=discovery_info.upnp.get(ATTR_UPNP_FRIENDLY_NAME),
             module=lssdp.module if lssdp is not None else None,
+            lssdp_usn=lssdp.usn if lssdp is not None else None,
         )
+        if (unique_id := identity(self._discovered)) != udn:
+            await self.async_set_unique_id(unique_id)
+            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        self._abort_if_address_configured(self._discovered)
         self.context["title_placeholders"] = {"name": self._discovered.name or DEFAULT_NAME}
         return await self.async_step_discovery_confirm()
+
+    def _abort_if_address_configured(self, device: DiscoveredDevice) -> None:
+        """Do not offer a newer hub again at an address that already has an entry.
+
+        Its entry may still be keyed on an old UDN, and whether the MAC address
+        it reports changes when it moves from Wi-Fi to Ethernet is not known. A
+        hub silent on LSSDP may be one of them.
+        """
+        if device.module is None or device.module in TLS_MODULES:
+            self._async_abort_entries_match({CONF_HOST: device.host})
 
     async def async_step_discovery_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -139,7 +165,7 @@ async def _async_identify(host: str) -> DiscoveredDevice | str:
     device = await async_probe(host)
     if device is None:
         return "cannot_connect"
-    if not device.udn:
+    if identity(device) is None:
         return "no_identity"
     return device
 

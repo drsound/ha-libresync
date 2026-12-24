@@ -35,7 +35,7 @@ Home Assistant installs the one library this needs, [`aiolibresync`](https://pyp
 
 **Mute is simulated.** The hub has no mute you can set: the command exists, is accepted, changes the value that reads back, and leaves the audio alone. So muting here saves your volume, sets it to zero, and puts it back afterwards. If something *else* mutes the hub — the remote, the vendor's app — the integration will show it as muted and will not be able to unmute it, and says so with an error when you try.
 
-**A hub that will not say who it is cannot be added.** A hub is identified by the identity its UPnP service publishes on port 38400. Adding a hub by address reads it once, and discovery sees it on its own. If that service does not answer, check that nothing blocks the port, then unplug the hub from the mains and plug it back in: the service comes back with it. On the Platin Stereo Hub it has been seen to stop once, on an otherwise healthy hub.
+**A hub that will not say who it is cannot be added.** A hub is identified by the identity its UPnP service publishes on port 38400. Adding a hub by address reads it once, and discovery sees it on its own. If that service does not answer, check that nothing blocks the port, then unplug the hub from the mains and plug it back in: the service comes back with it. On the Platin Stereo Hub it has been seen to stop once, on an otherwise healthy hub. The newer hubs are the exception: they are recognised by the MAC address they report on UDP port 1800, because a Stereo Hub HT does not keep its UPnP identity. An entry made by an earlier pre-release moves to it by itself, keeping its entities and their history.
 
 ## What it does not do
 
