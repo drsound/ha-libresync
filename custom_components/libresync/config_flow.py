@@ -131,23 +131,22 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 unique_id = identity(device)
                 await self.async_set_unique_id(unique_id, raise_on_progress=False)
+                other = self.hass.config_entries.async_entry_for_domain_unique_id(
+                    DOMAIN, unique_id or ""
+                )
+                # An ignored discovery gives way to the entry, at its setup.
+                if other not in (None, entry) and other.source != SOURCE_IGNORE:
+                    return self.async_abort(reason="already_configured")
                 if entry.unique_id in (unique_id, device.udn):
                     pass
                 elif is_newer_hub(entry) and device.lssdp_usn is None:
                     # Its UDN says nothing, and its LSSDP reply was lost.
                     errors["base"] = "no_lssdp"
-                elif awaits_mac(entry) and device.module in TLS_MODULES:
-                    # Keyed on a UDN the hub has replaced since, so a mismatch
-                    # says nothing. The user says it is this hub, and setup
-                    # moves the entry to the MAC address, unless another entry
-                    # has it already. An ignored discovery gives way to it.
-                    other = self.hass.config_entries.async_entry_for_domain_unique_id(
-                        DOMAIN, unique_id or ""
-                    )
-                    if other is not None and other.source != SOURCE_IGNORE:
-                        return self.async_abort(reason="already_configured")
-                else:
+                elif not (awaits_mac(entry) and device.module in TLS_MODULES):
                     return self.async_abort(reason="unique_id_mismatch")
+                # Otherwise the entry is keyed on a UDN the hub has replaced
+                # since, so a mismatch says nothing. The user says it is this
+                # hub, and setup moves the entry to the MAC address.
                 if not errors:
                     return self.async_update_reload_and_abort(entry, data_updates={CONF_HOST: host})
         return self.async_show_form(
@@ -214,10 +213,13 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
     def _may_be_a_known_hub(self, device: DiscoveredDevice) -> bool:
         """Whether this may be a newer hub that has an entry, at a new address.
 
-        A hub silent on LSSDP shows only its UDN, and a newer one replaces that.
-        Asking again settles it: a lost reply is rare.
+        A hub that gave no MAC address on LSSDP shows only its UDN, and a newer
+        one replaces that. Asking again settles it: a lost reply is rare.
         """
-        return device.module is None and any(
+        unidentified = device.module is None or (
+            device.module in TLS_MODULES and device.lssdp_usn is None
+        )
+        return unidentified and any(
             is_newer_hub(entry) for entry in self._async_current_entries(include_ignore=False)
         )
 
@@ -230,9 +232,12 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             # The hub may have been added, or its entry moved to the MAC address
             # or here, while this was waiting for an answer. Going on would
-            # replace that entry, options included.
-            self._abort_if_unique_id_configured(updates={CONF_HOST: self._discovered.host})
+            # replace that entry, options included. Its address stays: it may be
+            # newer than the one found here.
+            self._abort_if_unique_id_configured()
             self._abort_if_address_configured(self._discovered)
+            if self._may_be_a_known_hub(self._discovered):
+                return self.async_abort(reason="already_configured")
             return self.async_create_entry(
                 title=name, data=_entry_data(self._discovered.host, self._discovered.module)
             )

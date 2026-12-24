@@ -155,6 +155,19 @@ def test_a_key_of_an_unsupported_kind_is_reported(owner):
         parse_key(owner.key)
 
 
+def test_a_certificate_whose_key_is_of_an_unsupported_kind_is_reported(owner):
+    """It parses: only its public key cannot be read."""
+    options = owner.options
+    with (
+        patch(
+            "custom_components.libresync.certificate.load_pem_x509_certificates",
+            side_effect=UnsupportedAlgorithm("oid"),
+        ),
+        pytest.raises(CertificateError, match="unusable_certificate"),
+    ):
+        build_context(options)
+
+
 def test_no_key_is_left_on_disk(owner, other, tmp_path):
     with patch("tempfile.tempdir", str(tmp_path)):
         build_context(owner.options)

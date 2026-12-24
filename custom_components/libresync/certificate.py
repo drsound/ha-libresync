@@ -67,11 +67,16 @@ def build_context(options: Mapping[str, Any]) -> ssl.SSLContext:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    try:
+        certificates = _own_first(options)
+    except (ValueError, UnsupportedAlgorithm) as err:
+        _LOGGER.warning("The client certificate cannot be used: %s", type(err).__name__)
+        raise CertificateError("unusable_certificate") from err
     # `ssl` loads a key only from a file. The directory is readable by this user
     # alone, and gone when the block ends.
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory, "client.pem")
-        path.write_text(_own_first(options) + options[CONF_CLIENT_KEY], encoding="ascii")
+        path.write_text(certificates + options[CONF_CLIENT_KEY], encoding="ascii")
         try:
             context.load_cert_chain(path)
         except ssl.SSLError as err:

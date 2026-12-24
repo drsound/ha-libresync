@@ -177,6 +177,19 @@ async def test_registries_left_behind_by_a_crash_follow_at_the_next_setup(hass, 
     assert device.identifiers == {(DOMAIN, MAC)}
 
 
+async def test_a_second_device_made_after_a_crash_does_not_stop_setup(hass, mock_client):
+    """0.3.0b5 did not look for registries left behind, and made new ones."""
+    entry = _entry(MAC)
+    entry.add_to_hass(hass)
+    for base in (OLD_UDN, MAC):
+        dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={(DOMAIN, base)}
+        )
+        er.async_get(hass).async_get_or_create("media_player", DOMAIN, base, config_entry=entry)
+    await _setup(hass, entry, mock_client)
+    assert entry.state is ConfigEntryState.LOADED
+
+
 async def test_an_original_hub_does_not_become_the_newer_one_at_its_old_address(
     hass, mock_client, mock_lssdp
 ):
@@ -370,18 +383,53 @@ async def test_a_lost_reply_does_not_add_a_known_hub_again(hass, probe, mock_lss
     assert (await _discover(hass, udn=OLD_UDN, host=NEW_HOST))["reason"] == "cannot_connect"
 
 
-async def test_a_discovery_left_waiting_does_not_replace_the_entry(hass, probe, mock_lssdp):
+async def test_a_newer_hub_without_its_mac_is_not_added_next_to_a_known_one(
+    hass, probe, mock_lssdp
+):
+    mock_lssdp.return_value = LssdpInfo(module="LS10")
+    probe.return_value = replace(HT, host=NEW_HOST, lssdp_usn=None)
+    _entry(MAC).add_to_hass(hass)
+    assert (await _add_by_hand(hass, NEW_HOST))["errors"] == {"base": "no_lssdp"}
+    assert (await _discover(hass, udn=OLD_UDN, host=NEW_HOST))["reason"] == "cannot_connect"
+
+
+async def test_an_unidentified_discovery_left_waiting_does_not_add_a_known_hub(
+    hass, probe, mock_lssdp
+):
+    mock_lssdp.return_value = None
+    card = await _discover(hass, host=NEW_HOST)
+    assert card["step_id"] == "discovery_confirm"
+    entry = _entry(MAC)
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_configure(card["flow_id"], {})
+    assert result["reason"] == "already_configured"
+    assert hass.config_entries.async_entries(DOMAIN) == [entry]
+
+
+async def test_the_same_udn_does_not_hide_another_entry_for_the_hub(hass, probe):
+    entry = _entry(NEW_UDN)
+    entry.add_to_hass(hass)
+    _entry(MAC, host=NEW_HOST).add_to_hass(hass)
+    assert (await _reconfigure(hass, entry))["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize("address", [NEW_HOST, "192.168.10.77"])
+async def test_a_discovery_left_waiting_does_not_replace_the_entry(
+    hass, probe, mock_lssdp, address
+):
     """The entry was given the hub's new address meanwhile, and moved to its
-    MAC address. Accepting the old card would drop its options."""
+    MAC address. Accepting the old card would drop its options, or take it back
+    to the address the hub had when it was found."""
     mock_lssdp.return_value = LS10
     entry = _entry(OLD_UDN, options={"client_cert": "x", "client_key": "y"})
     entry.add_to_hass(hass)
     card = await _discover(hass, host=NEW_HOST)
     assert card["step_id"] == "discovery_confirm"
     hass.config_entries.async_update_entry(
-        entry, unique_id=MAC, data={**entry.data, CONF_HOST: NEW_HOST}
+        entry, unique_id=MAC, data={**entry.data, CONF_HOST: address}
     )
     result = await hass.config_entries.flow.async_configure(card["flow_id"], {})
     assert result["reason"] == "already_configured"
     assert hass.config_entries.async_entries(DOMAIN) == [entry]
     assert entry.options["client_cert"] == "x"
+    assert entry.data[CONF_HOST] == address

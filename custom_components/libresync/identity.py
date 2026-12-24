@@ -104,8 +104,11 @@ def async_move_registries(hass: HomeAssistant, entry: ConfigEntry[Any], new: str
         if base != new and not entities.async_get_entity_id(entity.domain, DOMAIN, unique_id):
             entities.async_update_entity(entity.entity_id, new_unique_id=unique_id)
     devices = dr.async_get(hass)
-    for device in dr.async_entries_for_config_entry(devices, entry.entry_id):
-        if device.identifiers != {(DOMAIN, new)}:
+    own = dr.async_entries_for_config_entry(devices, entry.entry_id)
+    if any((DOMAIN, new) in device.identifiers for device in own):
+        return  # done, or a setup before this check has made a second device
+    for device in own:
+        if any(domain == DOMAIN for domain, _ in device.identifiers):
             devices.async_update_device(device.id, new_identifiers={(DOMAIN, new)})
 
 
