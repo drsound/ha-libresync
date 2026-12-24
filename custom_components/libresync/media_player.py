@@ -24,7 +24,7 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import LibreSyncConfigEntry
-from .const import DOMAIN
+from .const import DOMAIN, TLS_MODULES
 from .entity import LibreSyncEntity, handle_errors
 
 #: One action at a time: the default volume step reads the current level, and
@@ -125,8 +125,8 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         super().__init__(client, unique_id_base, name)
         self._attr_unique_id = unique_id_base
         if not client.media:
-            # A newer hub on 50006 alone: volume, transport and metadata are
-            # all on the TLS port.
+            # A newer hub without a client certificate, on 50006 alone: volume,
+            # transport and metadata are all on the TLS port.
             self._attr_supported_features = MediaPlayerEntityFeature.SELECT_SOURCE
         #: The level to go back to on unmute, or None when we are not muting.
         self._muted_volume: int | None = None
@@ -150,14 +150,17 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         it after a return to Streaming. That was seen again on this hardware
         with the hub switched *off*.
         """
-        if not self._client.media:
-            # No audio report reaches 50006 on the newer hubs; power is all
+        playback = self.snapshot.playback
+        if self._client.module in TLS_MODULES:
+            # No audio report reaches 50006 on the newer hubs, so `playback` is
+            # the renderer's answer, which cannot be believed on a hub that is
+            # off. Without a client certificate there is none, and power is all
             # there is to go on.
             power = self.snapshot.power
-            if power is None:
-                return None
-            return MediaPlayerState.ON if power else MediaPlayerState.OFF
-        playback = self.snapshot.playback
+            if power is False:
+                return MediaPlayerState.OFF
+            if playback is None or not self._client.media:
+                return MediaPlayerState.ON if power else None
         return _STATES.get(playback) if playback is not None else None
 
     @property

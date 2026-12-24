@@ -21,6 +21,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import LibreSyncConfigEntry
 from .entity import LibreSyncEntity, handle_errors
+from .identity import is_newer_hub
 
 #: The hub has exactly three, and the library refuses anything outside 1..3.
 PRESETS = ["1", "2", "3"]
@@ -34,8 +35,8 @@ async def async_setup_entry(
     entry: LibreSyncConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    if not entry.runtime_data.media:
-        return  # not decoded yet on the newer hubs, see switch.py
+    if is_newer_hub(entry):
+        return  # a Surround Hub has no presets, and a Stereo Hub HT is unknown
     if TYPE_CHECKING:
         assert entry.unique_id is not None
     async_add_entities([LibreSyncEqPreset(entry.runtime_data, entry.unique_id, entry.title)])

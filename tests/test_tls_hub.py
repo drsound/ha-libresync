@@ -17,6 +17,7 @@ ENTITY = "media_player.stereo_hub"
 
 async def setup(hass, mock_client, module, lssdp=None):
     mock_client.media = module != "LS10"
+    mock_client.module = module
     data = {CONF_HOST: HOST} | ({CONF_MODULE: module} if module else {})
     entry = MockConfigEntry(domain=DOMAIN, title="Stereo Hub", unique_id=UDN, data=data)
     entry.add_to_hass(hass)
@@ -36,6 +37,7 @@ async def test_an_ls10_hub_runs_without_7777(hass, mock_client):
 
     assert constructor.call_args.kwargs == {
         "media": False,
+        "media_ssl": None,
         "module": "LS10",
         "poll_interval": TLS_POLL_INTERVAL,
     }

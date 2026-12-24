@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import LibreSyncConfigEntry
 from .entity import LibreSyncEntity, handle_errors
+from .identity import is_newer_hub
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -66,7 +67,7 @@ async def async_setup_entry(
         # The newer hubs report manual EQ only inside the `08 08` group list,
         # which is not decoded yet. Their room correction is: the client takes
         # the module and speaks its form, measured on the Surround Hub.
-        if client.media or description.key != "manual_eq"
+        if description.key != "manual_eq" or not is_newer_hub(entry)
     )
 
 

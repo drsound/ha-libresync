@@ -44,9 +44,14 @@ def identity(device: DiscoveredDevice) -> str | None:
     return mac_identity(device.module, device.lssdp_usn) or device.udn or None
 
 
+def is_newer_hub(entry: ConfigEntry[Any]) -> bool:
+    """Whether the entry's hub is built on a module whose 7777 needs TLS."""
+    return entry.data.get(CONF_MODULE) in TLS_MODULES
+
+
 def awaits_mac(entry: ConfigEntry[Any]) -> bool:
     """Whether this is a newer hub's entry still keyed on a UDN."""
-    return entry.data.get(CONF_MODULE) in TLS_MODULES and not is_mac(entry.unique_id)
+    return is_newer_hub(entry) and not is_mac(entry.unique_id)
 
 
 async def async_adopt_mac(hass: HomeAssistant, entry: ConfigEntry[Any], info: LssdpInfo) -> None:

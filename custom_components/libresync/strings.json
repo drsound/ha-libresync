@@ -33,6 +33,40 @@
       }
     }
   },
+  "options": {
+    "error": {
+      "cannot_connect": "Failed to connect",
+      "certificate_refused": "The hub answers, but it did not open port 7777 with this certificate. If the hub has just been switched on, wait a minute and try again.",
+      "encrypted_key": "The private key is protected by a password. Upload it without one.",
+      "invalid_certificate": "This file holds no certificate in PEM format.",
+      "invalid_key": "This file holds no private key in PEM format.",
+      "unusable_certificate": "The certificate and the private key cannot be used together. Check that they belong to each other; the log has the reason."
+    },
+    "step": {
+      "init": {
+        "menu_options": {
+          "certificate": "Replace the client certificate",
+          "remove_certificate": "Remove the client certificate"
+        }
+      },
+      "certificate": {
+        "title": "Client certificate",
+        "description": "Volume, playback and track information of this hub are on port 7777, which it opens only to a client certificate it accepts. If you have one, upload it here with its private key, both in PEM format. They are checked against the hub, then stored in this Home Assistant.",
+        "data": {
+          "client_cert": "Client certificate",
+          "client_key": "Private key"
+        },
+        "data_description": {
+          "client_cert": "The file with the certificate, starting with BEGIN CERTIFICATE.",
+          "client_key": "The file with its private key, without a password. It can be the same file."
+        }
+      },
+      "remove_certificate": {
+        "title": "Remove the client certificate",
+        "description": "The certificate and its private key will be deleted from this Home Assistant. The hub keeps source, power and room correction, and loses volume, playback and track information."
+      }
+    }
+  },
   "entity": {
     "media_player": {
       "hub": {
@@ -80,6 +114,9 @@
     "cannot_connect": {
       "message": "The hub at {host} did not answer on ports 50006 and 7777."
     },
+    "certificate_refused": {
+      "message": "The hub at {host} answers, but did not open port 7777 with the client certificate. If it goes on, replace or remove the certificate in the options of this entry."
+    },
     "invalid_source": {
       "message": "The hub has no source named {source}."
     },
@@ -91,6 +128,9 @@
     },
     "not_connected": {
       "message": "The hub is not connected, so the command was not sent."
+    },
+    "unusable_certificate": {
+      "message": "The client certificate cannot be used. Replace or remove it in the options of this entry; the log has the reason."
     },
     "volume_unknown": {
       "message": "The hub has not reported its volume yet. Try again in a moment."

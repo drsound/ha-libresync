@@ -16,6 +16,7 @@ from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 
 from . import LibreSyncConfigEntry
+from .const import CONF_CLIENT_CERT
 from .identity import is_mac
 
 TO_REDACT = {CONF_HOST}
@@ -28,6 +29,8 @@ async def async_get_config_entry_diagnostics(
         "entry": {
             "title": entry.title,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
+            # The options hold a private key: only whether they do.
+            "client_certificate": CONF_CLIENT_CERT in entry.options,
             # The UDN stays: it is the entry's identity, and its node part is
             # random, not the hub's MAC. The library redacts its own part. A
             # newer hub is keyed on its MAC address, which does not stay.

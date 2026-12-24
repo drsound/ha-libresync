@@ -33,6 +33,40 @@
       }
     }
   },
+  "options": {
+    "error": {
+      "cannot_connect": "Impossibile connettersi",
+      "certificate_refused": "L'hub risponde, ma non ha aperto la porta 7777 con questo certificato. Se l'hub è stato appena acceso, aspetta un minuto e riprova.",
+      "encrypted_key": "La chiave privata è protetta da una password. Caricala senza.",
+      "invalid_certificate": "Questo file non contiene un certificato in formato PEM.",
+      "invalid_key": "Questo file non contiene una chiave privata in formato PEM.",
+      "unusable_certificate": "Il certificato e la chiave privata non si possono usare insieme. Verifica che corrispondano; il motivo è nel log."
+    },
+    "step": {
+      "init": {
+        "menu_options": {
+          "certificate": "Sostituisci il certificato client",
+          "remove_certificate": "Rimuovi il certificato client"
+        }
+      },
+      "certificate": {
+        "title": "Certificato client",
+        "description": "Volume, riproduzione e informazioni sul brano di questo hub sono sulla porta 7777, che l'hub apre solo a un certificato client che accetta. Se ne hai uno, caricalo qui con la sua chiave privata, entrambi in formato PEM. Vengono provati con l'hub e poi salvati in questo Home Assistant.",
+        "data": {
+          "client_cert": "Certificato client",
+          "client_key": "Chiave privata"
+        },
+        "data_description": {
+          "client_cert": "Il file con il certificato, che inizia con BEGIN CERTIFICATE.",
+          "client_key": "Il file con la sua chiave privata, senza password. Può essere lo stesso file."
+        }
+      },
+      "remove_certificate": {
+        "title": "Rimuovi il certificato client",
+        "description": "Il certificato e la sua chiave privata verranno eliminati da questo Home Assistant. L'hub mantiene sorgente, accensione e correzione ambientale, e perde volume, riproduzione e informazioni sul brano."
+      }
+    }
+  },
   "entity": {
     "media_player": {
       "hub": {
@@ -80,6 +114,9 @@
     "cannot_connect": {
       "message": "L'hub all'indirizzo {host} non ha risposto sulle porte 50006 e 7777."
     },
+    "certificate_refused": {
+      "message": "L'hub all'indirizzo {host} risponde, ma non ha aperto la porta 7777 con il certificato client. Se continua, sostituisci o rimuovi il certificato nelle opzioni di questa voce."
+    },
     "invalid_source": {
       "message": "L'hub non ha una sorgente chiamata {source}."
     },
@@ -91,6 +128,9 @@
     },
     "not_connected": {
       "message": "L'hub non è connesso, quindi il comando non è stato inviato."
+    },
+    "unusable_certificate": {
+      "message": "Il certificato client non si può usare. Sostituiscilo o rimuovilo nelle opzioni di questa voce; il motivo è nel log."
     },
     "volume_unknown": {
       "message": "L'hub non ha ancora comunicato il volume. Riprova tra un momento."

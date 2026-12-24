@@ -15,20 +15,55 @@ from typing import Any
 from urllib.parse import urlparse
 
 import voluptuous as vol
-from aiolibresync import DiscoveredDevice, async_probe, async_probe_control, async_query_lssdp
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from aiolibresync import (
+    DiscoveredDevice,
+    LibreSyncClient,
+    NotConnectedError,
+    async_probe,
+    async_probe_control,
+    async_query_lssdp,
+)
+from homeassistant.components.file_upload import process_uploaded_file
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST
-from homeassistant.helpers.selector import TextSelector
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.selector import FileSelector, FileSelectorConfig, TextSelector
 from homeassistant.helpers.service_info.ssdp import (
     ATTR_UPNP_FRIENDLY_NAME,
     ATTR_UPNP_UDN,
     SsdpServiceInfo,
 )
 
-from .const import CONF_MODULE, DEFAULT_NAME, DOMAIN, TLS_MODULES
-from .identity import awaits_mac, identity
+from .certificate import CertificateError, build_context, parse_certificate, parse_key
+from .const import (
+    CONF_CLIENT_CERT,
+    CONF_CLIENT_KEY,
+    CONF_MODULE,
+    CONNECT_TIMEOUT,
+    DEFAULT_NAME,
+    DOMAIN,
+    TLS_MODULES,
+)
+from .identity import awaits_mac, identity, is_newer_hub
 
 STEP_USER_SCHEMA = vol.Schema({vol.Required(CONF_HOST): TextSelector()})
+
+STEP_CERTIFICATE_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_CLIENT_CERT): FileSelector(
+            FileSelectorConfig(accept=".pem,.crt,.cer,application/x-x509-user-cert")
+        ),
+        vol.Required(CONF_CLIENT_KEY): FileSelector(
+            FileSelectorConfig(accept=".pem,.key,application/pkcs8")
+        ),
+    }
+)
 
 
 class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -38,6 +73,17 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._discovered: DiscoveredDevice | None = None
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry[Any]) -> bool:
+        """Only a newer hub has an option: the certificate for its port 7777."""
+        return is_newer_hub(config_entry)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry[Any]) -> OptionsFlow:
+        return LibreSyncOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """The address the user typed. Probed, not trusted."""
@@ -158,6 +204,90 @@ class LibreSyncConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="discovery_confirm", description_placeholders={"name": name}
         )
+
+
+class LibreSyncOptionsFlow(OptionsFlowWithReload):
+    """The owner's client certificate for a newer hub: upload, replace, remove."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if CONF_CLIENT_CERT in self.config_entry.options:
+            return self.async_show_menu(
+                step_id="init", menu_options=["certificate", "remove_certificate"]
+            )
+        return await self.async_step_certificate()
+
+    async def async_step_certificate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Saved only once the hub has opened port 7777 to it."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            options, errors = await self._async_check(user_input)
+            if not errors:
+                return self.async_create_entry(data=options)
+        # An upload is gone once read, so after an error both are asked again.
+        return self.async_show_form(
+            step_id="certificate",
+            data_schema=STEP_CERTIFICATE_SCHEMA,  # type: ignore[arg-type]
+            errors=errors,
+        )
+
+    async def async_step_remove_certificate(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Asked first: the uploaded key is not kept anywhere else."""
+        if user_input is not None:
+            return self.async_create_entry(data={})
+        return self.async_show_form(step_id="remove_certificate")
+
+    async def _async_check(
+        self, user_input: dict[str, Any]
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """The options to save, or the errors to show."""
+        certificate, key = await self.hass.async_add_executor_job(
+            _read_uploads, self.hass, user_input[CONF_CLIENT_CERT], user_input[CONF_CLIENT_KEY]
+        )
+        options: dict[str, str] = {}
+        errors: dict[str, str] = {}
+        for field, parse, data in (
+            (CONF_CLIENT_CERT, parse_certificate, certificate),
+            (CONF_CLIENT_KEY, parse_key, key),
+        ):
+            try:
+                options[field] = await self.hass.async_add_executor_job(parse, data)
+            except CertificateError as err:
+                errors[field] = err.reason
+        if errors:
+            return {}, errors
+        try:
+            context = await self.hass.async_add_executor_job(build_context, options)
+        except CertificateError as err:
+            return {}, {"base": err.reason}
+
+        host = self.config_entry.data[CONF_HOST]
+        client = LibreSyncClient(
+            host, media_ssl=context, module=self.config_entry.data.get(CONF_MODULE)
+        )
+        try:
+            await client.async_connect(timeout=CONNECT_TIMEOUT)
+        except NotConnectedError:
+            # The other port tells a refused certificate from a hub that is off.
+            refused = await async_probe_control(host)
+            return {}, {"base": "certificate_refused" if refused else "cannot_connect"}
+        await client.async_disconnect()
+        return options, {}
+
+
+def _read_uploads(hass: HomeAssistant, *file_ids: str) -> list[bytes]:
+    """The uploaded files, removed as they are read. One that is gone is empty."""
+    contents = []
+    for file_id in file_ids:
+        try:
+            with process_uploaded_file(hass, file_id) as path:
+                contents.append(path.read_bytes())
+        except ValueError:
+            contents.append(b"")
+    return contents
 
 
 async def _async_identify(host: str) -> DiscoveredDevice | str:

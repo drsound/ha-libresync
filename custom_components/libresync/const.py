@@ -31,8 +31,14 @@ CONNECT_TIMEOUT: Final = 10.0
 CONF_MODULE: Final = "module"
 
 #: Modules whose port 7777 is wrapped in mutual TLS. Without a client
-#: certificate, such a hub runs on port 50006 alone: power and source.
+#: certificate, such a hub runs on port 50006 alone: power, source and room
+#: correction.
 TLS_MODULES: Final = frozenset({"LS10"})
+
+#: The owner's certificate and private key for that port, as PEM text in the
+#: entry's options. Both or neither.
+CONF_CLIENT_CERT: Final = "client_cert"
+CONF_CLIENT_KEY: Final = "client_key"
 
 #: Power is not pushed on those hubs when it changes on the remote, so it is
 #: polled more often than the library's default.

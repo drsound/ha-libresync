@@ -94,6 +94,7 @@ def mock_client() -> MagicMock:
     client = create_autospec(LibreSyncClient, instance=True)
     client.state = FULL_STATE
     client.media = True
+    client.module = None
     client.subscribers = []
 
     def subscribe(callback):

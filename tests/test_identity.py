@@ -43,6 +43,7 @@ def _entry(unique_id=OLD_UDN, host=HOST, **kwargs) -> MockConfigEntry:
 
 async def _setup(hass, entry, mock_client) -> None:
     mock_client.media = False
+    mock_client.module = "LS10"
     if hass.config_entries.async_get_entry(entry.entry_id) is None:
         entry.add_to_hass(hass)
     with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):

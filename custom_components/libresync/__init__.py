@@ -17,25 +17,27 @@ from aiolibresync import (
     DeviceState,
     LibreSyncClient,
     NotConnectedError,
+    async_probe_control,
     async_query_lssdp,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from .certificate import CertificateError, build_context
 from .const import (
+    CONF_CLIENT_CERT,
     CONF_MODULE,
     CONNECT_TIMEOUT,
     DOMAIN,
     MANUFACTURER,
     PLATFORMS,
-    TLS_MODULES,
     TLS_POLL_INTERVAL,
 )
-from .identity import async_adopt_mac, awaits_mac
+from .identity import async_adopt_mac, awaits_mac, is_newer_hub
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,8 +53,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     set up, a later disconnection is not a setup failure: the entities go
     unavailable and the client reconnects on its own.
     """
-    # A newer hub, whose 7777 needs a certificate, runs on 50006 alone: the
-    # entities that need 7777 are not created, and power is polled more often.
+    # A newer hub, whose 7777 needs a certificate, runs on 50006 alone unless its
+    # owner supplied one, and its power is polled more often either way.
     # An entry without the module, from before 0.3 or added while the LSSDP
     # reply was lost, asks again: on an LS10 hub the 7777 attempt below fails
     # and the retry asks once more, so a lost reply corrects itself. A newer
@@ -66,20 +68,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
                     entry, data={**entry.data, CONF_MODULE: lssdp.module}
                 )
             await async_adopt_mac(hass, entry, lssdp)
-    media = entry.data.get(CONF_MODULE) not in TLS_MODULES
+    host = entry.data[CONF_HOST]
+    newer = is_newer_hub(entry)
+    context = None
+    if newer and CONF_CLIENT_CERT in entry.options:
+        try:
+            context = await hass.async_add_executor_job(build_context, entry.options)
+        except CertificateError as err:
+            raise ConfigEntryError(
+                translation_domain=DOMAIN, translation_key="unusable_certificate"
+            ) from err
     client = LibreSyncClient(
-        entry.data[CONF_HOST],
-        media=media,
+        host,
+        media=not newer or context is not None,
+        media_ssl=context,
         module=entry.data.get(CONF_MODULE),
-        poll_interval=POLL_INTERVAL if media else TLS_POLL_INTERVAL,
+        poll_interval=TLS_POLL_INTERVAL if newer else POLL_INTERVAL,
     )
     try:
         await client.async_connect(timeout=CONNECT_TIMEOUT)
     except NotConnectedError as err:
+        # With 50006 answering, what is left is 7777: a hub that stopped
+        # accepting the certificate, or one still booting. Retried, since the
+        # two look the same from here.
+        refused = context is not None and await async_probe_control(host)
         raise ConfigEntryNotReady(
             translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-            translation_placeholders={"host": entry.data[CONF_HOST]},
+            translation_key="certificate_refused" if refused else "cannot_connect",
+            translation_placeholders={"host": host},
         ) from err
 
     # Through the entry rather than in `async_unload_entry`: Home Assistant runs
