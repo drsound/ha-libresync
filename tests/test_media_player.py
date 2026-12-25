@@ -291,6 +291,36 @@ async def test_a_push_before_the_hub_reports_zero_keeps_the_mute(hass, config_en
     mock_client.async_set_volume.assert_awaited_once_with(28)
 
 
+@pytest.mark.parametrize("level", [0, 0.15])
+@pytest.mark.parametrize("volume", [0, 28])
+async def test_a_volume_set_from_home_assistant_cancels_the_mute(
+    hass, config_entry, mock_client, volume, level
+):
+    """Also at zero, where the hub already is and pushes nothing."""
+    await setup(hass, config_entry, mock_client)
+    push(mock_client, FULL_STATE.evolve(volume=volume))
+
+    async def set_volume(level):
+        if level != mock_client.state.volume:
+            push(mock_client, mock_client.state.evolve(volume=level))
+
+    mock_client.async_set_volume.side_effect = set_volume
+    await _mute(hass, True)
+    mock_client.async_set_volume.reset_mock()
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": ENTITY, "volume_level": level},
+        blocking=True,
+    )
+    mock_client.async_set_volume.assert_awaited_once_with(round(level * 100))
+    assert _muted_shown(hass) is False
+
+    mock_client.async_set_volume.reset_mock()
+    await _mute(hass, False)
+    mock_client.async_set_volume.assert_not_awaited()
+
+
 async def test_a_failed_mute_or_unmute_changes_nothing(hass, config_entry, mock_client):
     from aiolibresync import NotConnectedError
     from homeassistant.exceptions import HomeAssistantError
