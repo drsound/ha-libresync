@@ -248,6 +248,10 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
         cancelled the simulation and there is nothing left to restore.
         """
         if mute:
+            if self.is_volume_muted:
+                # By us, or by the remote: zeroing a hub muted by its remote
+                # would leave it silent after the remote unmutes it.
+                return
             if (volume := self.snapshot.volume) is None:
                 # Nothing to restore later.
                 raise ServiceValidationError(
@@ -257,7 +261,7 @@ class LibreSyncMediaPlayer(LibreSyncEntity, MediaPlayerEntity, RestoreEntity):
             # Recorded only once the hub confirmed, and only if the volume did
             # not change again meanwhile: a failed command changes nothing.
             # Written here, because a hub already at zero pushes nothing.
-            if self._muted_volume is None and self.snapshot.volume == 0:
+            if self.snapshot.volume == 0:
                 self._muted_volume = volume
             self.async_write_ha_state()
             return

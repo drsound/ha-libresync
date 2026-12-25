@@ -199,6 +199,19 @@ async def test_the_devices_own_mute_flag_also_reads_as_muted(hass, config_entry,
     assert hass.states.get(ENTITY).attributes["is_volume_muted"] is True
 
 
+async def test_muting_a_hub_already_muted_sends_nothing(hass, config_entry, mock_client):
+    """Its volume set to zero would stay there after the remote unmutes it."""
+    await setup(hass, config_entry, mock_client)
+    push(mock_client, FULL_STATE.evolve(muted=True))
+    await hass.async_block_till_done()
+    await _mute(hass, True)
+    mock_client.async_set_volume.assert_not_awaited()
+
+    push(mock_client, FULL_STATE)
+    await hass.async_block_till_done()
+    assert _muted_shown(hass) is False
+
+
 async def test_unmuting_a_hub_muted_by_its_remote_says_why_it_cannot(
     hass, config_entry, mock_client
 ):
