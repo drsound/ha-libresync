@@ -212,16 +212,16 @@ async def test_muting_a_hub_already_muted_sends_nothing(hass, config_entry, mock
     assert _muted_shown(hass) is False
 
 
-async def test_unmuting_a_hub_muted_by_its_remote_says_why_it_cannot(
+async def test_unmuting_a_hub_muted_only_by_its_remote_does_nothing(
     hass, config_entry, mock_client
 ):
+    """An error would stop a scene saved unmuted before it reaches playback."""
     await setup(hass, config_entry, mock_client)
     push(mock_client, FULL_STATE.evolve(muted=True))
     await hass.async_block_till_done()
-    with pytest.raises(ServiceValidationError) as err:
-        await _mute(hass, False)
-    assert err.value.translation_key == "muted_by_device"
+    await _mute(hass, False)
     mock_client.async_set_volume.assert_not_awaited()
+    assert _muted_shown(hass) is True
 
 
 async def test_an_external_volume_change_cancels_the_simulation(hass, config_entry, mock_client):
