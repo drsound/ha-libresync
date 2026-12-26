@@ -110,6 +110,34 @@ async def test_the_device_keeps_its_model_across_a_reload(hass, config_entry, mo
     assert device.model == "Stereo Hub"
 
 
+@pytest.mark.parametrize(
+    ("lssdp", "expected"),
+    [
+        (replace(LS9, firmware="p15300.516.0"), "p15300.516.0"),
+        (None, "p15262.515.0"),
+        (replace(LS9, firmware=None), "p15262.515.0"),
+    ],
+    ids=["updated", "no_lssdp", "no_firmware"],
+)
+async def test_the_device_carries_the_last_firmware_version_reported(
+    hass, config_entry, mock_client, mock_lssdp, lssdp, expected
+):
+    """A reload on which LSSDP gives no version must not blank the known one."""
+    mock_lssdp.return_value = replace(LS9, firmware="p15262.515.0")
+    await _setup(hass, config_entry, mock_client)
+    device = _device(hass, config_entry)
+    assert device is not None
+    assert device.sw_version == "p15262.515.0"
+
+    mock_lssdp.return_value = lssdp
+    with patch("custom_components.libresync.LibreSyncClient", return_value=mock_client):
+        assert await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done()
+    device = _device(hass, config_entry)
+    assert device is not None
+    assert device.sw_version == expected
+
+
 async def test_a_serial_left_by_an_older_version_is_cleared(hass, config_entry, mock_client):
     config_entry.add_to_hass(hass)
     dr.async_get(hass).async_get_or_create(

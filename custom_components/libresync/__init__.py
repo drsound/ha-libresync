@@ -110,6 +110,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: LibreSyncConfigEntry) ->
     )
     if device.serial_number is not None:
         dr.async_get(hass).async_update_device(device.id, serial_number=None)
+    # Only when LSSDP gave one: None would erase the version already known.
+    if info is not None and info.firmware:
+        dr.async_get(hass).async_update_device(device.id, sw_version=info.firmware)
     update_device = _device_updater(hass, device.id)
     entry.async_on_unload(client.subscribe(update_device))
     update_device(client.state)
